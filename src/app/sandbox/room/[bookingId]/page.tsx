@@ -71,13 +71,13 @@ export default async function SandboxRoomPage({
               {isHostPreview ? `${celebrityName} — Host Green Room` : `Private 1:1 with ${celebrityName}`}
             </span>
           </div>
-          <span className="text-xs text-neutral-400">Sandbox preview (set TAPIN_API_KEY for live video)</span>
+          <span className="text-xs text-neutral-400">Local sandbox preview</span>
         </div>
 
         <div className="grid gap-4 p-6 md:grid-cols-2">
           <div className="relative aspect-video overflow-hidden rounded-2xl bg-neutral-900 ring-1 ring-white/10">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={avatarUrl} alt={celebrityName} className="h-full w-full object-cover object-top" />
+            <img src={avatarUrl} alt={celebrityName} className="h-full w-full object-cover object-center" />
             <div className="absolute bottom-3 left-3 rounded-full bg-black/60 px-3 py-1 text-xs font-medium backdrop-blur-md">
               {celebrityName} · Host
             </div>
