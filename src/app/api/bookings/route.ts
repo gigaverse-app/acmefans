@@ -104,7 +104,7 @@ export async function POST(request: NextRequest) {
           endTime: slotEnd.toISOString(),
           timezone: slot.timezone,
           priceCents: slot.priceCents,
-          freeOnly: finalPriceCents === 0,
+          freeOnly: slot.priceCents === 0,
         });
       } catch (err) {
         if (finalPriceCents === 0 && err instanceof TapInError && err.status === 400) {
