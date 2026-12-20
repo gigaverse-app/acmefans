@@ -7,7 +7,8 @@ import {
   createSignInLink,
   ensureCommunity,
   ensureScheduledOneOnOneEvent,
-  isTapInConfigured,
+  requireTapInApiKey,
+  TapInError,
 } from "../src/lib/tapin";
 
 const originalKey = process.env.TAPIN_API_KEY;
@@ -39,9 +40,9 @@ function readJsonBody(req: http.IncomingMessage): Promise<unknown> {
 }
 
 describe("TapIn Developer API client", () => {
-  test("reports unconfigured when TAPIN_API_KEY is empty", () => {
+  test("throws TapInError when TAPIN_API_KEY is empty", () => {
     delete process.env.TAPIN_API_KEY;
-    assert.equal(isTapInConfigured(), false);
+    assert.throws(() => requireTapInApiKey(), TapInError);
   });
 
   test("provisions community, 1:1 scheduled event with $0 promo pass, and SSO checkout/live links", async () => {
@@ -143,7 +144,7 @@ describe("TapIn Developer API client", () => {
       assert.equal(requests[0].authorization, "Api-Key test-pat-key");
       assert.equal(requests[1].idempotencyKey, "acmefans-slot-1");
       assert.deepEqual(requests[2].body, {
-        user: { id: "google-user-42", name: "Alex Rivera" },
+        user: { id: "google-user-42", firstName: "Alex", lastName: "Rivera" },
         role: "viewer",
         scheduledEventId: "evt_elena_1",
         ticketId: "tkt_free",

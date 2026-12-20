@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { createSignInLink, isTapInConfigured, TapInError } from "@/lib/tapin";
+import { createSignInLink, TapInError } from "@/lib/tapin";
 
 export async function GET(
   request: NextRequest,
@@ -39,9 +39,7 @@ export async function GET(
     return NextResponse.redirect(new URL("/bookings", request.url), 303);
   }
 
-  if (!isTapInConfigured()) {
-    return NextResponse.redirect(new URL(`/sandbox/room/${booking.id}`, request.url), 303);
-  }
+  const mode = request.nextUrl.searchParams.get("mode");
 
   try {
     const link = await createSignInLink({
@@ -51,6 +49,12 @@ export async function GET(
         name: session.user.name || session.user.email || "AcmeFan",
       },
       role: "viewer",
+      ...(mode === "checkout" && booking.tapinScheduledEventId
+        ? {
+            scheduledEventId: booking.tapinScheduledEventId,
+            ticketId: booking.tapinTicketId,
+          }
+        : {}),
     });
 
     const response = NextResponse.redirect(link.url, 303);

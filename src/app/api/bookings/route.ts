@@ -9,7 +9,6 @@ import {
   createSignInLink,
   ensureCommunity,
   ensureScheduledOneOnOneEvent,
-  isTapInConfigured,
   TapInError,
 } from "@/lib/tapin";
 
@@ -73,30 +72,6 @@ export async function POST(request: NextRequest) {
 
   const bookingId = `bkg_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
 
-  if (!isTapInConfigured()) {
-    await db.insert(bookings).values({
-      id: bookingId,
-      userId: session.user.id,
-      celebrityId: celebrity.id,
-      slotId: slot.id,
-      originalPriceCents,
-      discountCents,
-      finalPriceCents,
-      couponCode: appliedCoupon?.code ?? null,
-      status: "pending_checkout",
-    });
-
-    return NextResponse.json(
-      {
-        bookingId,
-        checkoutUrl: `/sandbox/checkout/${bookingId}`,
-        finalPriceCents,
-        mode: "sandbox",
-      },
-      { status: 201, headers: { "Cache-Control": "no-store" } },
-    );
-  }
-
   try {
     await ensureCommunity({
       handle: celebrity.tapinCommunityHandle,
@@ -132,8 +107,6 @@ export async function POST(request: NextRequest) {
           freeOnly: finalPriceCents === 0,
         });
       } catch (err) {
-        // If paid ticketing isn't yet enabled on the community's Stripe account,
-        // still allow $0 coupon sessions to proceed with a zero-price ticket.
         if (finalPriceCents === 0 && err instanceof TapInError && err.status === 400) {
           provisioned = await ensureScheduledOneOnOneEvent({
             communityHandle: celebrity.tapinCommunityHandle,
@@ -199,13 +172,12 @@ export async function POST(request: NextRequest) {
         bookingId,
         checkoutUrl: signInLink.url,
         finalPriceCents,
-        mode: "live",
       },
       { status: 201, headers: { "Cache-Control": "no-store" } },
     );
   } catch (error) {
     const message = error instanceof TapInError ? error.message : "Could not start checkout right now.";
-    const status = error instanceof TapInError && error.status >= 400 && error.status < 500 ? error.status : 502;
+    const status = error instanceof TapInError && error.status >= 400 && error.status < 600 ? error.status : 502;
     return NextResponse.json({ error: message }, { status });
   }
 }

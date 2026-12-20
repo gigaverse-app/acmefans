@@ -5,7 +5,7 @@ import { z } from "zod";
 import { db, ensureDbReady } from "@/db";
 import { celebrities, sessionSlots } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { ensureCommunity, ensureScheduledOneOnOneEvent, isTapInConfigured, TapInError } from "@/lib/tapin";
+import { ensureCommunity, ensureScheduledOneOnOneEvent, TapInError } from "@/lib/tapin";
 
 const createSlotSchema = z.object({
   celebrityId: z.string().min(1),
@@ -50,35 +50,34 @@ export async function POST(request: NextRequest) {
   const priceCents = Math.round(parsed.data.priceDollars * 100);
   const slotId = `slot_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
 
-  let tapinScheduledEventId: string | null = null;
-  let tapinPaidTicketId: string | null = null;
-  let tapinFreeTicketId: string | null = null;
+  let tapinScheduledEventId: string;
+  let tapinPaidTicketId: string | null;
+  let tapinFreeTicketId: string | null;
 
-  if (isTapInConfigured()) {
-    try {
-      await ensureCommunity({
-        handle: celebrity.tapinCommunityHandle,
-        name: celebrity.name,
-        description: celebrity.tagline,
-      });
-      const provisioned = await ensureScheduledOneOnOneEvent({
-        communityHandle: celebrity.tapinCommunityHandle,
-        idempotencyKey: `acmefans-slot-${slotId}`,
-        title: parsed.data.title,
-        description: parsed.data.description || `1:1 live session with ${celebrity.name}`,
-        startTime: start.toISOString(),
-        endTime: end.toISOString(),
-        timezone: "America/New_York",
-        priceCents,
-        freeOnly: priceCents === 0,
-      });
-      tapinScheduledEventId = provisioned.scheduledEventId;
-      tapinPaidTicketId = provisioned.paidTicketId;
-      tapinFreeTicketId = provisioned.freeTicketId;
-    } catch (error) {
-      const message = error instanceof TapInError ? error.message : "Could not schedule live session.";
-      return NextResponse.json({ error: message }, { status: 502 });
-    }
+  try {
+    await ensureCommunity({
+      handle: celebrity.tapinCommunityHandle,
+      name: celebrity.name,
+      description: celebrity.tagline,
+    });
+    const provisioned = await ensureScheduledOneOnOneEvent({
+      communityHandle: celebrity.tapinCommunityHandle,
+      idempotencyKey: `acmefans-slot-${slotId}`,
+      title: parsed.data.title,
+      description: parsed.data.description || `1:1 live session with ${celebrity.name}`,
+      startTime: start.toISOString(),
+      endTime: end.toISOString(),
+      timezone: "America/New_York",
+      priceCents,
+      freeOnly: priceCents === 0,
+    });
+    tapinScheduledEventId = provisioned.scheduledEventId;
+    tapinPaidTicketId = provisioned.paidTicketId;
+    tapinFreeTicketId = provisioned.freeTicketId;
+  } catch (error) {
+    const message = error instanceof TapInError ? error.message : "Could not schedule live session.";
+    const status = error instanceof TapInError && error.status >= 400 && error.status < 600 ? error.status : 502;
+    return NextResponse.json({ error: message }, { status });
   }
 
   await db.insert(sessionSlots).values({

@@ -138,23 +138,21 @@ export default async function BookingsPage({
                 </div>
 
                 <div className="flex shrink-0 items-center gap-2">
-                  {isConfirmed ? (
+                  {booking.tapinScheduledEventId && (
                     <a
-                      href={`/api/bookings/${booking.id}/join`}
-                      className="inline-flex items-center gap-2 rounded-full bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
+                      href={`/api/bookings/${booking.id}/join?mode=checkout`}
+                      className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-neutral-900 transition hover:border-neutral-900"
                     >
-                      <Video className="h-4 w-4" />
-                      Enter Live Room
+                      Ticket Checkout
                     </a>
-                  ) : (
-                    <Link
-                      href={`/sandbox/checkout/${booking.id}`}
-                      className="inline-flex items-center gap-2 rounded-full bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white transition hover:bg-neutral-800"
-                    >
-                      Complete Checkout
-                      <ArrowRight className="h-4 w-4" />
-                    </Link>
                   )}
+                  <a
+                    href={`/api/bookings/${booking.id}/join`}
+                    className="inline-flex items-center gap-2 rounded-full bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
+                  >
+                    <Video className="h-4 w-4" />
+                    Enter Live Room
+                  </a>
                 </div>
               </div>
             );

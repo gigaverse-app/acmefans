@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db, ensureDbReady } from "@/db";
 import { celebrities } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { createSignInLink, ensureCommunity, isTapInConfigured, TapInError } from "@/lib/tapin";
+import { createSignInLink, ensureCommunity, TapInError } from "@/lib/tapin";
 
 export async function GET(request: NextRequest) {
   await ensureDbReady();
@@ -24,10 +24,6 @@ export async function GET(request: NextRequest) {
 
   if (!celebrity) {
     return NextResponse.redirect(new URL("/studio", request.url), 303);
-  }
-
-  if (!isTapInConfigured()) {
-    return NextResponse.redirect(new URL(`/sandbox/room/host-${celebrity.slug}`, request.url), 303);
   }
 
   try {

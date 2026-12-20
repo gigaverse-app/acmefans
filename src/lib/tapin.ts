@@ -1,13 +1,9 @@
 /**
  * Server-only TapIn Developer API client.
  *
- * Fans never see or hear about TapIn on AcmeFans: this module handles
- * community provisioning, 1:1 scheduled-event ticketing, and invisible
- * single-sign-on links behind the scenes.
- *
- * When TAPIN_API_KEY is unset, AcmeFans runs in local sandbox mode so anyone
- * cloning this open-source repo can click through the entire booking, $0 coupon
- * checkout, and 1:1 video room journey locally with zero setup.
+ * AcmeFans uses the TapIn Developer API for all community provisioning,
+ * 1:1 scheduled-event ticketing, and invisible single-sign-on links
+ * (checkout + live rooms). There is no mock or sandbox fallback.
  */
 
 export interface TapInTicket {
@@ -39,8 +35,12 @@ export class TapInError extends Error {
   }
 }
 
-export function isTapInConfigured(): boolean {
-  return Boolean(process.env.TAPIN_API_KEY?.trim());
+export function requireTapInApiKey(): string {
+  const apiKey = process.env.TAPIN_API_KEY?.trim();
+  if (!apiKey) {
+    throw new TapInError(503, "TAPIN_API_KEY is not configured on this server.");
+  }
+  return apiKey;
 }
 
 function apiBaseUrl(): string {
@@ -63,10 +63,7 @@ async function tapinRequest<T>(
   body?: unknown,
   extraHeaders?: Record<string, string>,
 ): Promise<T> {
-  const apiKey = process.env.TAPIN_API_KEY?.trim();
-  if (!apiKey) {
-    throw new TapInError(503, "TAPIN_API_KEY is not configured");
-  }
+  const apiKey = requireTapInApiKey();
 
   const response = await fetch(`${apiBaseUrl()}${path}`, {
     method,
@@ -209,8 +206,18 @@ export async function createSignInLink(params: {
   ticketId?: string | null;
   couponCode?: string | null;
 }): Promise<TapInSignInLink> {
+  const parts = params.user.name.trim().split(/\s+/).filter(Boolean);
+  const firstName = parts[0] || "AcmeFan";
+  const lastName = parts.length > 1 ? parts.slice(1).join(" ") : undefined;
+
+  const userPayload: Record<string, string> = {
+    id: params.user.id,
+    firstName,
+    ...(lastName ? { lastName } : {}),
+  };
+
   const payload: Record<string, unknown> = {
-    user: { id: params.user.id, name: params.user.name },
+    user: userPayload,
     role: params.role,
   };
   if (params.scheduledEventId) payload.scheduledEventId = params.scheduledEventId;
