@@ -132,9 +132,9 @@ export async function POST(request: NextRequest) {
     let paidTicketId = slot.tapinPaidTicketId;
     let freeTicketId = slot.tapinFreeTicketId;
 
-    // Ensure the slot start time is in the future when provisioning on TapIn
-    const nowPlus5m = new Date(Date.now() + 5 * 60 * 1000);
-    const slotStart = new Date(slot.startsAt) > nowPlus5m ? new Date(slot.startsAt) : nowPlus5m;
+    // Ensure the slot start time is in the near future when provisioning on TapIn
+    const nowPlus2m = new Date(Date.now() + 2 * 60 * 1000);
+    const slotStart = new Date(slot.startsAt) > nowPlus2m ? new Date(slot.startsAt) : nowPlus2m;
     const durationMs = Math.max(
       15 * 60 * 1000,
       new Date(slot.endsAt).getTime() - new Date(slot.startsAt).getTime(),

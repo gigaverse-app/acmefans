@@ -163,6 +163,7 @@ export default async function TalentDetailPage({
         {/* Right column: Booking panel */}
         <div className="lg:col-span-5">
           <BookingPanel
+            celebrityId={celeb.id}
             celebrityName={celeb.name}
             celebritySlug={celeb.slug}
             durationMinutes={celeb.sessionDurationMinutes}

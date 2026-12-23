@@ -9,6 +9,7 @@ import {
   createClientIdempotencyKey,
   usePendingCommunityRetry,
 } from "@/components/CommunitySetupNotice";
+import { CopyHostLinkButton } from "@/components/CopyHostLinkButton";
 import { useCoupon } from "@/components/CouponContext";
 import {
   COMMUNITY_SETUP_TIMED_OUT_MESSAGE,
@@ -32,6 +33,7 @@ interface PendingBookingPayload {
 }
 
 interface BookingPanelProps {
+  celebrityId: string;
   celebrityName: string;
   celebritySlug: string;
   durationMinutes: number;
@@ -40,6 +42,7 @@ interface BookingPanelProps {
 }
 
 export function BookingPanel({
+  celebrityId,
   celebrityName,
   celebritySlug,
   durationMinutes,
@@ -384,6 +387,21 @@ export function BookingPanel({
         <Lock className="h-3.5 w-3.5" />
         Instant ticket &amp; live room access — no extra account required.
       </p>
+
+      {isSignedIn && (
+        <div className="mt-5 rounded-2xl border border-stone-200 bg-stone-50/70 p-4">
+          <p className="text-xs font-semibold text-neutral-900">
+            Test live 1:1 right now as Celebrity + Fan
+          </p>
+          <p className="mt-1 text-xs text-neutral-600">
+            Mint a 1-time host link as <strong>{celebrityName}</strong> (separate account), open it in an
+            Incognito window to go live, then join from <strong>My Sessions</strong> here.
+          </p>
+          <div className="mt-3 flex justify-end">
+            <CopyHostLinkButton celebrityId={celebrityId} celebrityName={celebrityName} />
+          </div>
+        </div>
+      )}
     </div>
   );
 }

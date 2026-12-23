@@ -3,6 +3,7 @@ import { ArrowRight, Calendar, CheckCircle2, Clock, Sparkles, Video } from "luci
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
+import { CopyHostLinkButton } from "@/components/CopyHostLinkButton";
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities, sessionSlots } from "@/db/schema";
 import { auth } from "@/lib/auth";
@@ -137,22 +138,25 @@ export default async function BookingsPage({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2">
-                  {booking.tapinScheduledEventId && (
+                <div className="flex shrink-0 flex-col items-end gap-2">
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    {booking.tapinScheduledEventId && (
+                      <a
+                        href={`/api/bookings/${booking.id}/join?mode=checkout`}
+                        className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-neutral-900 transition hover:border-neutral-900"
+                      >
+                        Ticket Checkout
+                      </a>
+                    )}
                     <a
-                      href={`/api/bookings/${booking.id}/join?mode=checkout`}
-                      className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-neutral-900 transition hover:border-neutral-900"
+                      href={`/api/bookings/${booking.id}/join`}
+                      className="inline-flex items-center gap-2 rounded-full bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
                     >
-                      Ticket Checkout
+                      <Video className="h-4 w-4" />
+                      Enter Live Room
                     </a>
-                  )}
-                  <a
-                    href={`/api/bookings/${booking.id}/join`}
-                    className="inline-flex items-center gap-2 rounded-full bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
-                  >
-                    <Video className="h-4 w-4" />
-                    Enter Live Room
-                  </a>
+                  </div>
+                  <CopyHostLinkButton celebrityId={celebrity.id} celebrityName={celebrity.name} />
                 </div>
               </div>
             );

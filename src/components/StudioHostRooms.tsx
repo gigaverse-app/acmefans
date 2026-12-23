@@ -8,6 +8,7 @@ import {
   CommunitySetupNotice,
   usePendingCommunityRetry,
 } from "@/components/CommunitySetupNotice";
+import { CopyHostLinkButton } from "@/components/CopyHostLinkButton";
 import {
   COMMUNITY_SETUP_PENDING_MESSAGE,
   COMMUNITY_SETUP_TIMED_OUT_MESSAGE,
@@ -189,19 +190,22 @@ export function StudioHostRooms({
                   <p className="truncate text-xs text-neutral-500">{celeb.category}</p>
                 </div>
               </div>
-              <button
-                type="button"
-                disabled={launchingId !== null || checking || isWaitingThis}
-                onClick={() => void handleGoLive(celeb)}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-neutral-950 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-60"
-              >
-                {isLaunching ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <Radio className="h-3.5 w-3.5 text-rose-400" />
-                )}
-                {isWaitingThis ? "Setting up..." : isLaunching ? "Opening..." : "Go Live"}
-              </button>
+              <div className="flex flex-col items-end gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  disabled={launchingId !== null || checking || isWaitingThis}
+                  onClick={() => void handleGoLive(celeb)}
+                  className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-neutral-950 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-60"
+                >
+                  {isLaunching ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <Radio className="h-3.5 w-3.5 text-rose-400" />
+                  )}
+                  {isWaitingThis ? "Setting up..." : isLaunching ? "Opening..." : "Go Live"}
+                </button>
+                <CopyHostLinkButton celebrityId={celeb.id} celebrityName={celeb.name} compact />
+              </div>
             </div>
           );
         })}

@@ -63,15 +63,25 @@ export async function GET(request: NextRequest) {
       return NextResponse.redirect(pendingUrl, 303);
     }
 
+    const persona = request.nextUrl.searchParams.get("persona");
+    const hostUser =
+      persona === "celebrity"
+        ? {
+            id: `acmefans_host_${celebrity.id}`,
+            name: celebrity.name,
+            emailVerified: false,
+          }
+        : tapInUserFromSession(session.user);
+
     const link = await createSignInLink({
       communityHandle: celebrity.tapinCommunityHandle,
-      user: tapInUserFromSession(session.user),
+      user: hostUser,
       role: "host",
     });
 
     if (jsonMode) {
       return NextResponse.json(
-        { url: link.url },
+        { url: link.url, expiresAt: link.expiresAt },
         { status: 200, headers: { "Cache-Control": "no-store" } },
       );
     }
