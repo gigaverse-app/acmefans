@@ -3,6 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 
 import { db, ensureDbReady } from "@/db";
 import { celebrities } from "@/db/schema";
+import { canUseStudio } from "@/lib/studio-access";
 import { auth } from "@/lib/auth";
 import { tapInUserFromSession } from "@/lib/auth-verified-email";
 import { normalizeRetryAfterSeconds } from "@/lib/community-setup";
@@ -30,6 +31,8 @@ export async function GET(request: NextRequest) {
     signInUrl.searchParams.set("callbackUrl", "/studio");
     return NextResponse.redirect(signInUrl, 303);
   }
+
+  if (!canUseStudio(session.user)) return NextResponse.json({ error: "Studio access required." }, { status: 403 });
 
   const celebrityId = request.nextUrl.searchParams.get("celebrityId") || "";
   const [celebrity] = await db

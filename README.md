@@ -6,52 +6,62 @@ Fans sign in once with **Google** on AcmeFans, apply the page banner promo code 
 
 ---
 
-## How it works
+## Instant demos and scheduled sessions
 
-```text
-Fan signs in with Google on AcmeFans (email + Google email_verified persisted in Turso/SQLite)
-  │
-  ├─► Applies promo banner code ACMEFREE ($150 ──► $0)
-  │
-  ├─► Clicks "Claim Free 1:1 Ticket ($0)"
-  │     AcmeFans server ── POST /v1/communities                                  ──► TapIn
-  │                         (201/409 ready; 202 pending -> calm wait, recheck every 30s)
-  │     AcmeFans server ── POST /v1/communities/{handle}/scheduled-events        ──► TapIn
-  │     AcmeFans server ── POST /v1/communities/{handle}/sign-in-links           ──► TapIn
-  │                         { user: { id, firstName, lastName, email* },
-  │                           role: "viewer", scheduledEventId, ticketId }
-  │                         *email is sent only when Google marked it verified
-  │     AcmeFans server ── redirects browser to one-time handoff URL             ──► TapIn Checkout ($0)
-  │
-  └─► Clicks "Enter Live Room" in My Sessions (or "Go Live" in /studio as host)
-        AcmeFans server ── POST /v1/communities/{handle}/sign-in-links           ──► TapIn
-                            { user: { id, firstName, lastName, email* },
-                              role: "viewer" | "host" }
-        AcmeFans server ── redirects browser to one-time handoff URL             ──► TapIn Live Room
+Each idle **Live today** profile offers one instant slot within the next 15 minutes. The home and profile pages renew unused inventory. A database transaction reserves the slot for one fan and blocks a second instant checkout for that celebrity. **Busy now** profiles still show later scheduled sessions. An owner can resume a reserved checkout in **My Sessions**.
+
+1. Apply `ACMEFREE` and choose the instant session. The app opens TapIn checkout in another tab using viewer SSO. If a popup is blocked or community setup takes longer, use **Open ticket checkout** in My Sessions.
+2. Claim the real zero-price ticket and return to the AcmeFans tab. A sign-in link leaves checkout pending. Only a signed fulfillment for that community, scheduled event, ticket definition and AcmeFans user confirms it.
+3. AcmeFans starts the prerecorded demo immediately after fulfillment. The original tab waits for the worker to publish media and opens the room through viewer SSO. The advertised slot time does not delay playback.
+4. Later scheduled sessions keep their scheduled host. Studio access requires a Google-verified email listed in `ACME_STUDIO_EMAILS` (comma-separated, disabled by default).
+
+## Server configuration
+
+Use separate Turso databases and webhook endpoints for each environment. Keep credentials out of browser code, checkout URLs, command arguments and logs.
+
+| Setting | Purpose |
+| --- | --- |
+| `TAPIN_WEBHOOK_SECRET` | Svix endpoint signing secret for `POST /api/webhooks/tapin`. Subscribe to `ticket.fulfilled`. |
+| `ACME_APP_URL` | Public HTTPS origin reachable by workers. Defaults to `AUTH_URL`. |
+| `ACME_BROADCAST_SNAPSHOT_ID` | Vercel Sandbox snapshot containing `/vercel/sandbox/.venv/bin/python` and `/vercel/sandbox/broadcast.py`. Configure Vercel OIDC for the project. |
+| `ACME_BROADCAST_MEDIA_URL` | Optional direct media URL. Defaults to the sample recording. |
+| `CRON_SECRET` | Bearer secret for `GET /api/broadcast/recover`. Configure a scheduler to call it regularly, for example once a minute. Scheduling is external to the app. |
+
+### Prepare the media worker
+
+From the root of the linked Vercel project, use a fresh sandbox for each worker revision. The snapshot contains the interpreter, worker and libraries. Keep credentials and media out of it.
+
+```sh
+uv run --no-project --python 3.12 --with-requirements broadcaster/requirements.txt python -B -m unittest discover -s broadcaster
+name="acme-host-$(git rev-parse --short HEAD)"
+vercel sandbox create --name "$name" --timeout 10m --vcpus 2
+vercel sandbox exec "$name" -- bash -lc 'mkdir -p /vercel/sandbox && cd /vercel/sandbox && uv venv --python 3.12 .venv'
+vercel sandbox write "$name" /vercel/sandbox/requirements.txt < broadcaster/requirements.txt
+vercel sandbox write "$name" /vercel/sandbox/broadcast.py < broadcaster/broadcast.py
+vercel sandbox exec "$name" -- bash -lc 'cd /vercel/sandbox && uv pip install --no-cache -r requirements.txt && .venv/bin/python -c "import broadcast"'
+vercel sandbox snapshot --stop "$name"
 ```
 
-- **Zero separate signup:** TapIn's Partner Sign-In (`POST /v1/communities/{handle}/sign-in-links`) maps AcmeFans' permanent `user.id` to a TapIn account automatically on first visit and reuses it on every future session. When your key has TapIn's **trusted partner** setting enabled and you pass a verified email, TapIn creates a full verified account instead of a guest.
-- **Calm slow-setup handling:** Provisioning a brand-new TapIn community can take longer than one request. When `POST /v1/communities` returns `202 Accepted` (`setupStatus: "pending"`, `Retry-After: 30`), AcmeFans shows *"This celebrity's room is being set up"*, preserves your booking or studio slot across reloads with stable idempotency keys, checks again every 30 seconds, and continues automatically once ready.
-- **Zero TapIn branding in the fan UI:** Fans browse talent, apply `ACMEFREE`, book, and enter live rooms inside AcmeFans' storefront.
-- **100% Free-Tier Cloud Stack:** No paid databases, no paid auth SaaS, no server maintenance.
+Set `ACME_BROADCAST_SNAPSHOT_ID` to the returned ID and check its expiry with `vercel sandbox snapshots list`. Replace the snapshot before expiry. Use a direct HTTPS MP4 with video and audio, at most 128 MiB, at 1 to 60 fps. The worker loops the clip for the remaining booking time, up to 30 minutes. Use a sandbox plan that allows the session plus two minutes for startup and cleanup.
 
----
+For the development check, point `TAPIN_API_URL` and `TAPIN_WEB_ORIGIN` at the same development universe as the partner key. Use a separate database and callback origin for preview deployments. Keep checkout disabled until the API, signing secret, webhook subscription and recovery schedule are configured. To roll back, stop accepting instant bookings first, let active bookings end and confirm that no cleanup jobs remain before removing the worker.
 
-## Free-tier cloud architecture
+### Fulfillment, admission and recovery
 
-| Layer | Service | Free Tier & Persistence |
-| --- | --- | --- |
-| **Web app & API** | [Next.js 15](https://nextjs.org) on [Vercel Hobby](https://vercel.com) | Free forever for open-source / hobby projects |
-| **Database** | [Turso](https://turso.tech) (cloud libSQL / SQLite) + Drizzle ORM | 500 DBs, 5 GB storage, **never pauses**, registered users & bookings persist permanently across deploys |
-| **Authentication** | [Auth.js v5](https://authjs.dev) + **Google OAuth** | Free forever via Google Cloud Console; users stored in Turso |
-| **Ticketing & Live Video** | TapIn Developer API (`communities`, `scheduled-events`, `sign-in-links`) | Single server-side PAT (`TAPIN_API_KEY`) |
+Svix verifies the raw body and timestamp. In schema version 1, `data.ticketId` identifies the purchase. The app matches `data.ticketDefinitionId` against the checkout ticket, `data.purchaserExternalId` against the signed-in buyer and `data.communityHandle` and `data.scheduledEventId` against the reserved event. Missing buyer or definition IDs never admit a fan. Existing booking history is preserved. Legacy bookings without verified fulfillment records cannot open a room.
+
+The server calls `POST /v1/communities/{handle}/scheduled-events/{eventId}/broadcast/start` with a dedicated celebrity identity. A detached worker receives a short-lived LiveKit token and a per-attempt callback bearer via command environment. It reports `ready`, `ended` or `failed` to `POST /api/broadcast/{bookingId}/callback` with the matching event ID and room SID. The server stores only the callback token hash. Room entry rechecks the exact scheduled event is `STARTED`. Viewer SSO is community scoped, so TapIn must enforce the buyer’s current ticket at room admission.
+
+Unclaimed reservations expire at the slot end. Instant playback has a separate duration starting at fulfillment. A 90-second launch lease fences duplicate deliveries. Owner polling and the recovery sweep retry interrupted launches, stopping the previous worker first. The sweep handles up to ten due sessions per call. Failed cleanup stays pending until the exact room can be closed through `/broadcast/end`. A sandbox has a hard timeout of the remaining session duration plus two minutes.
+
+Use `bun test`, `bun run typecheck` and `bun run build` locally. The route tests use in-memory SQLite, real Svix signing and simulated TapIn and Sandbox APIs. For a live check, verify that an independent viewer receives both audio and video and that the room closes after the session.
 
 > **Why Turso instead of a local SQLite file on Vercel?**
 > Serverless deployments have ephemeral disks, so a local `.db` file would vanish on every cold start. Turso runs managed cloud SQLite over HTTPS (`libsql://...`), so every fan who signs up with Google and every booking is stored durably in the cloud — while locally `TURSO_DATABASE_URL=file:./data/acmefans.db` works out of the box with zero cloud setup.
 
 ---
 
-## Quick start (local, 30 seconds)
+## Local setup
 
 Requires Node.js 20+ (or [Bun](https://bun.sh)).
 
@@ -69,7 +79,7 @@ Open <http://localhost:3000>:
 2. Pick a celebrity (e.g. **Elena Vance** or **Chef Kenji Sato**) and click **Book 1:1**.
 3. Sign in (Google OAuth when configured, or 1-click **Demo Fan** locally).
 4. Click **Claim Free 1:1 Ticket ($0)** -> complete checkout -> **Enter Live Room**.
-5. Visit **`/studio`** to publish a new bookable 1:1 event or open a celebrity's **Host Green Room**.
+5. With an allowlisted Google account, visit **`/studio`** to publish a new bookable 1:1 event or open a celebrity's **Host Green Room**.
 
 ---
 
@@ -103,7 +113,7 @@ TAPIN_API_URL=https://api.tapin.io
    - Treat `202` as normal progress rather than an error: show a calm waiting state, check again every 30 seconds (surviving page reloads), and reuse deterministic idempotency keys so retrying never loses or duplicates bookings or scheduled events.
 
 > **How `$0` coupons work with TapIn:**
-> TapIn enforces a `$0.50` minimum on discounted paid tickets (`COUPON_PRICE_ERROR`), and supports true `$0` interactive tickets via zero-price ticket claiming. When AcmeFans provisions a celebrity's 1:1 scheduled event on TapIn, it attaches a `$0` promo ticket tier alongside the paid tier so fans who apply `ACMEFREE` claim their 1:1 ticket on TapIn at **$0** with no credit card required.
+> TapIn enforces a `$0.50` minimum on discounted paid tickets (`COUPON_PRICE_ERROR`), and supports true `$0` interactive tickets via zero-price ticket claiming. New instant events provision only the selected price tier. Studio events can carry both tiers. A missing free ticket fails checkout safely.
 
 ---
 
@@ -142,13 +152,13 @@ TAPIN_API_URL=https://api.tapin.io
    - **Sign in with Google** at `/signin` so AcmeFans captures Google's `email_verified` flag (or use local Demo Fan to verify that unverified emails are withheld and TapIn falls back to a guest session).
    - **Apply `ACMEFREE`** in the top banner to drop 1:1 sessions to **$0**.
    - **Book a 1:1** on any talent page (e.g. `/talent/elena-vance`) and click **Claim Free 1:1 Ticket ($0)**.
-     - If the celebrity's TapIn community is still being provisioned (`202` / `setupStatus: "pending"`), AcmeFans displays *"This celebrity's room is being set up"*, keeps your booking state across page reloads, checks again every 30 seconds, and redirects straight to TapIn checkout automatically once ready.
+     - If the celebrity's TapIn community is still being provisioned (`202` / `setupStatus: "pending"`), AcmeFans displays *"This celebrity's room is being set up"*, keeps your booking state across page reloads, checks again every 30 seconds, and opens My Sessions once ready.
    - **Enter the live room** from `/bookings` → **Enter Live Room** to verify invisible SSO back into the same TapIn account with no second sign-up.
-   - **Test the host studio** at `/studio`: publish a new bookable 1:1 event (also idempotent across slow setup) and click **Go Live** to open the celebrity's Host Green Room with your verified host email.
+   - **Test the host studio** with an allowlisted verified account at `/studio`: publish a new bookable 1:1 event (also idempotent across slow setup) and click **Go Live** to open the celebrity's Host Green Room with your verified host email.
 
 ---
 
-## Deploying to free-tier cloud (Vercel + Turso + Google)
+## Deploying to Vercel with Turso and Google
 
 1. **Create a free Turso database:**
    ```bash
@@ -162,6 +172,7 @@ TAPIN_API_URL=https://api.tapin.io
 3. **Deploy to Vercel Hobby:**
    - Import `gigaverse-app/acmefans` in Vercel.
    - Add environment variables: `AUTH_SECRET`, `AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `TAPIN_API_KEY` (and set `ENABLE_DEMO_AUTH=false` for Google-only production).
+   - Configure the webhook, snapshot, callback origin and recovery schedule above. Check your plan’s sandbox duration and usage limits.
    - Tables and the 6 sample celebrities + `ACMEFREE` coupon bootstrap automatically on first request.
 
 ---

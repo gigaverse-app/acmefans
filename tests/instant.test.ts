@@ -1,0 +1,245 @@
+import { afterAll, expect, mock, test } from "bun:test";
+import { eq } from "drizzle-orm";
+import { NextRequest } from "next/server";
+import { Webhook } from "svix";
+
+const secret = "whsec_" + Buffer.from("test-only-secret").toString("base64");
+const user = { id: "buyer", name: "A Fan" };
+Object.assign(process.env, {
+  TURSO_DATABASE_URL: "file::memory:?cache=shared",
+  TAPIN_API_KEY: "test", TAPIN_API_URL: "https://test.invalid",
+  TAPIN_WEBHOOK_SECRET: secret, ACME_BROADCAST_SNAPSHOT_ID: "snap_test",
+  ACME_APP_URL: "https://acme.invalid",
+});
+mock.module("@/lib/auth", () => ({ auth: async () => ({ user }) }));
+const { db, ensureDbReady, libsqlClient } = await import("@/db");
+const { ticketSessions, bookings, users, sessionSlots, celebrities } = await import("@/db/schema");
+const { POST: book } = await import("@/app/api/bookings/route");
+const { GET: studio } = await import("@/app/api/studio/go-live/route");
+await ensureDbReady();
+await db.insert(users).values(user);
+const [talent] = await db.select().from(celebrities).where(eq(celebrities.isLiveNow, true));
+const handle = talent.tapinCommunityHandle;
+const event = "event-1";
+const ticket = "zero";
+const originalFetch = globalThis.fetch;
+const links: unknown[] = [];
+const requests: string[] = [];
+let activeEvent = event;
+let hasFree = true;
+globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+  const url = String(input);
+  requests.push(url);
+  const body = JSON.parse(String(init?.body ?? "null"));
+  if (url.endsWith("/communities")) return Response.json({ handle });
+  if (url.endsWith("/scheduled-events")) return Response.json({
+    scheduledEventId: event,
+    tickets: [{ id: "paid", price: 15000 }, ...(hasFree ? [{ id: ticket, price: 0 }] : [])],
+  });
+  if (url.endsWith("/sign-in-links")) {
+    if (body.scheduledEventId === "stale") return new Response(null, { status: 404 });
+    links.push(body);
+    return Response.json({ url: "https://checkout.invalid", expiresAt: new Date().toISOString() });
+  }
+  if (url.endsWith("/scheduled-events/" + event)) return Response.json({ scheduledEventId: activeEvent, status: "STARTED" });
+  if (url.endsWith("/broadcast/start")) return Response.json({
+    scheduledEventId: event, roomId: "room", livekitUrl: "wss://example.invalid",
+    token: "short", expiresAt: new Date(Date.now() + 60000).toISOString(),
+  });
+  if (url.endsWith("/broadcast/end")) return new Response(null, { status: 204 });
+  throw Error("Unexpected API " + url);
+}, originalFetch);
+
+afterAll(() => {
+  globalThis.fetch = originalFetch;
+  libsqlClient.close();
+});
+
+const request = (slotId: string, key = "one") => new NextRequest("https://acme.invalid/api/bookings", {
+  method: "POST", body: JSON.stringify({ slotId, couponCode: "ACMEFREE", idempotencyKey: key }),
+});
+
+test("fans cannot mint a studio host SSO link", async () => {
+  const res = await studio(new NextRequest("https://acme.invalid/api/studio/go-live?persona=celebrity&celebrityId=" + talent.id));
+  expect(res.status).toBe(403);
+});
+
+const workers: Array<{ env: Record<string, string>; detached: boolean; args: string[] }> = [];
+const stopped: string[] = [];
+let interruptLaunch = false;
+let failStop = false;
+mock.module("@vercel/sandbox", () => ({ APIError: class extends Error {}, Sandbox: {
+  create: async () => ({
+    name: "sandbox-" + workers.length,
+    runCommand: async (options: typeof workers[number]) => {
+      workers.push(options);
+      if (interruptLaunch) throw Error("lost response");
+    },
+  }),
+  get: async ({ name }: { name: string }) => ({ status: "running", stop: async () => { if (failStop) throw Error("busy"); stopped.push(name); } }),
+} }));
+const { availableSlots, isInstant } = await import("@/lib/offers");
+const { POST: webhook } = await import("@/app/api/webhooks/tapin/route");
+const { POST: callback } = await import("@/app/api/broadcast/[bookingId]/callback/route");
+const { GET: enter } = await import("@/app/api/bookings/[bookingId]/join/route");
+const { POST: poll } = await import("@/app/api/bookings/[bookingId]/status/route");
+
+const fulfillment = {
+  communityHandle: handle, scheduledEventId: event, purchaserExternalId: user.id,
+  ticketDefinitionId: ticket, ticketId: "purchase-1",
+};
+function deliver(fields = {}, tamper = false, time = new Date()) {
+  const body = JSON.stringify({ type: "ticket.fulfilled", schemaVersion: 1, data: { ...fulfillment, ...fields } });
+  const id = crypto.randomUUID();
+  return webhook(new Request("https://acme.invalid/api/webhooks/tapin", {
+    method: "POST", body: body + (tamper ? " " : ""),
+    headers: {
+      "svix-id": id, "svix-timestamp": String(Math.floor(time.getTime() / 1000)),
+      "svix-signature": new Webhook(secret).sign(id, time, body),
+    },
+  }));
+}
+
+test("concurrent refreshes offer one near-term session per live profile and rotate stale inventory", async () => {
+  const now = Date.now();
+  const live = await db.select().from(celebrities).where(eq(celebrities.isLiveNow, true));
+  expect(live.length).toBeGreaterThan(0);
+  const [a, b] = await Promise.all([availableSlots(undefined, now), availableSlots(undefined, now)]);
+  const refreshed = await availableSlots(undefined, now + 11 * 60_000);
+  for (const celeb of live) {
+    const slots = a.filter(s => s.celebrityId === celeb.id && Date.parse(s.startsAt) <= now + 900_000);
+    expect(slots).toHaveLength(1);
+    expect(Date.parse(slots[0].startsAt)).toBeGreaterThan(now);
+    expect(b.some(s => s.id === slots[0].id)).toBe(true);
+    expect(refreshed.some(s => s.id === slots[0].id)).toBe(false);
+  }
+});
+
+test("ACMEFREE requires a zero-price definition even when a paid ticket exists", async () => {
+  const [slot] = await availableSlots(talent.id);
+  hasFree = false;
+  try {
+    expect((await book(request(slot.id))).status).toBe(502);
+    expect(links).toHaveLength(0);
+  } finally { hasFree = true; }
+});
+
+test("only signed, matched fulfillment can launch a host and admit the buyer to that event", async () => {
+  const [slot] = await availableSlots(talent.id);
+  expect(isInstant(slot.id)).toBe(true);
+  const response = await book(request(slot.id));
+  expect(response.status).toBe(201);
+  const { bookingId } = await response.json();
+  const context = { params: Promise.resolve({ bookingId }) };
+  const join = () => enter(new NextRequest("https://acme.invalid/join"), context);
+  const report = (status: string, token: string, roomId = "room") => callback(new Request("https://acme.invalid", {
+    method: "POST", headers: { authorization: "Bearer " + token },
+    body: JSON.stringify({ status, scheduledEventId: event, roomId }),
+  }), context);
+  expect(links[0]).toMatchObject({ role: "viewer", scheduledEventId: event, ticketId: ticket });
+  expect((await book(request(slot.id))).status).toBe(200);
+  expect((await book(request(slot.id, "competitor"))).status).toBe(409);
+  const busy = async () => (await availableSlots(talent.id)).some(s => isInstant(s.id));
+  expect(await busy()).toBe(false);
+  const held = (await db.select().from(sessionSlots).where(eq(sessionSlots.celebrityId, talent.id)))
+    .find(s => isInstant(s.id) && s.status === "open");
+  expect(held).toBeDefined();
+  expect((await book(request(held!.id))).status).toBe(409);
+  const resume = () => enter(new NextRequest("https://acme.invalid/join?mode=checkout"), context);
+  expect((await resume()).headers.get("location")).toContain("checkout.invalid");
+  user.id = "different-buyer";
+  try {
+    expect((await resume()).headers.get("location")).toContain("/bookings");
+  } finally { user.id = fulfillment.purchaserExternalId; }
+  expect((await db.select().from(sessionSlots).where(eq(sessionSlots.id, slot.id)))[0]).toMatchObject({
+    startsAt: slot.startsAt, tapinScheduledEventId: event, status: "booked",
+  });
+
+  expect((await deliver({}, true)).status).toBe(401);
+  expect((await deliver({}, false, new Date(0))).status).toBe(401);
+  for (const fields of [{ purchaserExternalId: "other" }, { ticketDefinitionId: null },
+    { communityHandle: "other" }, { scheduledEventId: "other" }, { ticketDefinitionId: "paid" }]) {
+    expect((await deliver(fields)).status).toBe(204);
+  }
+  expect((await db.select().from(bookings))[0].status).toBe("pending_checkout");
+  expect((await join()).headers.get("location")).toContain("/bookings");
+  expect(workers).toHaveLength(0);
+
+  interruptLaunch = true;
+  expect((await deliver()).status).toBe(503);
+  expect((await db.select().from(bookings))[0].status).toBe("confirmed");
+  expect(workers).toHaveLength(1);
+  expect(await busy()).toBe(false);
+  interruptLaunch = false;
+  await db.update(ticketSessions).set({ leaseUntil: 0 });
+  await Promise.all([deliver(), deliver(), poll(new Request("https://acme.invalid"), context)]);
+  expect(stopped).toEqual(["sandbox-0"]);
+  expect(workers).toHaveLength(2);
+  const { env, args, detached } = workers[1];
+  expect(detached).toBe(true);
+  expect(args).toEqual(["/vercel/sandbox/broadcast.py"]);
+  expect(env.LIVEKIT_TOKEN).toBe("short");
+  expect(env.TAPIN_API_KEY).toBeUndefined();
+  expect((await report("ready", workers[0].env.CALLBACK_TOKEN)).status).toBe(403);
+  expect((await report("ready", env.CALLBACK_TOKEN, "wrong")).status).toBe(403);
+  expect((await join()).headers.get("location")).toContain("/bookings");
+  expect((await report("ready", env.CALLBACK_TOKEN)).status).toBe(204);
+  expect(await busy()).toBe(false);
+  activeEvent = "unrelated";
+  expect((await join()).headers.get("location")).toContain("/bookings");
+  activeEvent = event;
+  expect((await join()).headers.get("location")).toContain("checkout.invalid");
+  expect(links.at(-1)).toMatchObject({ role: "viewer" });
+  expect((await report("ended", env.CALLBACK_TOKEN)).status).toBe(204);
+  expect((await report("ended", env.CALLBACK_TOKEN)).status).toBe(204);
+  expect((await report("ready", env.CALLBACK_TOKEN)).status).toBe(403);
+  await deliver();
+  expect(workers).toHaveLength(2);
+  expect(await busy()).toBe(true);
+  expect(requests.filter(url => url.endsWith("/broadcast/end"))).toHaveLength(1);
+  expect((await join()).headers.get("location")).toContain("/bookings");
+});
+
+test("expired checkout cannot launch on late delivery and private recovery closes abandoned rooms", async () => {
+  const { GET: recover } = await import("@/app/api/broadcast/recover/route");
+  const sweep = (token: string) => recover(new Request("https://acme.invalid", { headers: { authorization: "Bearer " + token } }));
+  process.env.CRON_SECRET = "recovery-test";
+  expect((await sweep("wrong")).status).toBe(401);
+  await db.delete(bookings);
+  const [slot] = await availableSlots(talent.id);
+  const res = await book(request(slot.id));
+  expect(res.status).toBe(201);
+  const { bookingId } = await res.json();
+  const before = workers.length;
+  await db.update(ticketSessions).set({ deadline: Date.now() - 1 }).where(eq(ticketSessions.bookingId, bookingId));
+  expect((await availableSlots(talent.id)).some(s => isInstant(s.id))).toBe(true);
+  await deliver();
+  expect(workers).toHaveLength(before);
+  expect((await db.select().from(bookings))[0].status).toBe("pending_checkout");
+
+  await db.delete(bookings);
+  const [next] = await availableSlots(talent.id);
+  expect((await book(request(next.id))).status).toBe(201);
+  await deliver();
+  expect(workers).toHaveLength(before + 1);
+  await db.update(ticketSessions).set({ deadline: Date.now() - 1 });
+  failStop = true;
+  expect((await sweep("recovery-test")).status).toBe(503);
+  expect((await db.select().from(ticketSessions))[0].phase).toBe("ending");
+  expect((await availableSlots(talent.id)).some(s => isInstant(s.id))).toBe(false);
+  failStop = false;
+  expect((await sweep("recovery-test")).status).toBe(200);
+  expect((await db.select().from(ticketSessions))[0].phase).toBe("ended");
+  expect(stopped).toContain("sandbox-" + before);
+});
+
+test("a stale pre-provisioned event is repaired before checkout, without replacing a booking", async () => {
+  await db.delete(bookings);
+  const [slot] = await availableSlots(talent.id);
+  await db.update(sessionSlots).set({
+    tapinScheduledEventId: "stale", tapinFreeTicketId: "old",
+  }).where(eq(sessionSlots.id, slot.id));
+  expect((await book(request(slot.id))).status).toBe(201);
+  expect(links.at(-1)).toMatchObject({ scheduledEventId: event, ticketId: ticket });
+  expect((await db.select().from(bookings))[0].tapinScheduledEventId).toBe(event);
+});

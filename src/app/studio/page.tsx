@@ -6,6 +6,7 @@ import { StudioHostRooms } from "@/components/StudioHostRooms";
 import { StudioSlotForm } from "@/components/StudioSlotForm";
 import { db, ensureDbReady } from "@/db";
 import { celebrities } from "@/db/schema";
+import { canUseStudio } from "@/lib/studio-access";
 import { auth } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,8 @@ export default async function StudioPage({
   if (!session?.user?.id) {
     redirect("/signin?callbackUrl=/studio");
   }
+
+  if (!canUseStudio(session.user)) redirect("/");
 
   const { error, settingUpCelebrity, retryAfter } = await searchParams;
   const parsedRetryAfter = retryAfter ? Number.parseInt(retryAfter, 10) : undefined;

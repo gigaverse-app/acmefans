@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { CalendarCheck2, LogOut, Sparkles, Video } from "lucide-react";
 
+import { canUseStudio } from "@/lib/studio-access";
 import { auth, signOut } from "@/lib/auth";
 
 export async function Navbar() {
@@ -28,10 +29,10 @@ export async function Navbar() {
               <CalendarCheck2 className="h-4 w-4" />
               My Sessions
             </Link>
-            <Link href="/studio" className="inline-flex items-center gap-1.5 transition hover:text-neutral-950">
+            {canUseStudio(user) && <Link href="/studio" className="inline-flex items-center gap-1.5 transition hover:text-neutral-950">
               <Video className="h-4 w-4" />
               Talent Studio
-            </Link>
+            </Link>}
           </nav>
         </div>
 

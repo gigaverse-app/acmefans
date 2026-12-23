@@ -1,4 +1,5 @@
-import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { index, uniqueIndex, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import type { AdapterAccountType } from "next-auth/adapters";
 
 // ---------------------------------------------------------------------------
@@ -111,7 +112,9 @@ export const sessionSlots = sqliteTable("session_slots", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, table => [
+  uniqueIndex("instant_offer").on(table.celebrityId).where(sql`status = 'open' AND id GLOB 'instant-*'`),
+]);
 
 export const coupons = sqliteTable("coupons", {
   code: text("code").primaryKey(),
@@ -142,9 +145,26 @@ export const bookings = sqliteTable("bookings", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, table => [index("bookings_slot").on(table.slotId)]);
 
 export type Celebrity = typeof celebrities.$inferSelect;
 export type SessionSlot = typeof sessionSlots.$inferSelect;
 export type Booking = typeof bookings.$inferSelect;
 export type Coupon = typeof coupons.$inferSelect;
+
+// Extra state only exists for checkouts created under the verified fulfillment contract.
+// Legacy "confirmed" rows are retained but cannot serve as proof of a fulfilled ticket.
+export const ticketSessions = sqliteTable("ticket_sessions", {
+  bookingId: text("booking_id").primaryKey().references(() => bookings.id, { onDelete: "cascade" }),
+  communityHandle: text("community_handle").notNull(),
+  eventId: text("event_id").notNull().unique(),
+  purchaseId: text("purchase_id").unique(),
+  phase: text("phase", { enum: ["pending", "scheduled", "queued", "starting", "live", "ending", "ended"] }).notNull().default("pending"),
+  deadline: integer("deadline").notNull(),
+  leaseUntil: integer("lease_until").notNull().default(0),
+  callbackHash: text("callback_hash"),
+  sandbox: text("sandbox"),
+  roomId: text("room_id"),
+});
+
+export type TicketSession = typeof ticketSessions.$inferSelect;

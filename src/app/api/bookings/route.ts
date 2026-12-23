@@ -1,12 +1,13 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, notExists } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { db, ensureDbReady } from "@/db";
-import { bookings, celebrities, coupons, sessionSlots } from "@/db/schema";
+import { bookings, celebrities, coupons, sessionSlots, ticketSessions } from "@/db/schema";
 import { auth } from "@/lib/auth";
 import { tapInUserFromSession } from "@/lib/auth-verified-email";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
+import { communityIdle, isInstant } from "@/lib/offers";
 import { deterministicId } from "@/lib/idempotency";
 import {
   createSignInLink,
@@ -83,177 +84,98 @@ export async function POST(request: NextRequest) {
     ? deterministicId("bkg", `${session.user.id}:${slot.id}:${idempotencyKey}`, 14)
     : `bkg_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
 
-  const tapInUser = tapInUserFromSession(session.user);
+  const handle = celebrity.tapinCommunityHandle;
+  const conflict = () => NextResponse.json(
+    { error: "This slot is no longer available. Refresh to pick another session." }, { status: 409 },
+  );
+  const checkout = async (scheduledEventId: string, ticketId: string, status: number) => {
+    const link = await createSignInLink({
+      communityHandle: handle,
+      user: tapInUserFromSession(session.user),
+      role: "viewer",
+      scheduledEventId,
+      ticketId,
+      couponCode: finalPriceCents > 0 ? appliedCoupon?.tapinCouponCode ?? celebrity.tapinCouponCode : null,
+    });
+    return NextResponse.json(
+      { bookingId, checkoutUrl: link.url, finalPriceCents },
+      { status, headers: { "Cache-Control": "no-store" } },
+    );
+  };
 
   try {
-    if (idempotencyKey) {
-      const [existingBooking] = await db
-        .select()
-        .from(bookings)
-        .where(and(eq(bookings.id, bookingId), eq(bookings.userId, session.user.id)))
-        .limit(1);
-
-      if (existingBooking?.tapinScheduledEventId) {
-        const tapinCouponCode =
-          existingBooking.finalPriceCents > 0
-            ? appliedCoupon?.tapinCouponCode ?? celebrity.tapinCouponCode
-            : null;
-        const signInLink = await createSignInLink({
-          communityHandle: celebrity.tapinCommunityHandle,
-          user: tapInUser,
-          role: "viewer",
-          scheduledEventId: existingBooking.tapinScheduledEventId,
-          ticketId: existingBooking.tapinTicketId,
-          couponCode: tapinCouponCode,
-        });
-
-        return NextResponse.json(
-          {
-            bookingId: existingBooking.id,
-            checkoutUrl: signInLink.url,
-            finalPriceCents: existingBooking.finalPriceCents,
-          },
-          { status: 200, headers: { "Cache-Control": "no-store" } },
-        );
-      }
+    const [existing] = await db.select({ booking: bookings, ticket: ticketSessions })
+      .from(bookings).innerJoin(ticketSessions, eq(bookings.id, ticketSessions.bookingId))
+      .where(eq(bookings.id, bookingId));
+    if (existing) {
+      const { booking, ticket } = existing;
+      if (booking.userId !== session.user.id || booking.slotId !== slot.id ||
+          booking.finalPriceCents !== finalPriceCents || booking.couponCode !== (appliedCoupon?.code ?? null) ||
+          ticket.communityHandle !== handle || ticket.phase !== "pending" || ticket.deadline <= Date.now() ||
+          !booking.tapinTicketId) return conflict();
+      return await checkout(ticket.eventId, booking.tapinTicketId, 200);
     }
 
-    const community = await ensureCommunity({
-      handle: celebrity.tapinCommunityHandle,
-      name: celebrity.name,
-      description: celebrity.tagline,
-    });
-
+    if (slot.status !== "open" || Date.parse(slot.startsAt) <= Date.now()) return conflict();
+    const community = await ensureCommunity({ handle, name: celebrity.name, description: celebrity.tagline });
     if (community.setupStatus === "pending") {
       return communitySetupPendingResponse(community.retryAfterSeconds, celebrity.name);
     }
 
-    let scheduledEventId = slot.tapinScheduledEventId;
-    let paidTicketId = slot.tapinPaidTicketId;
-    let freeTicketId = slot.tapinFreeTicketId;
-
-    // Ensure the slot start time is in the near future when provisioning on TapIn
-    const nowPlus2m = new Date(Date.now() + 2 * 60 * 1000);
-    const slotStart = new Date(slot.startsAt) > nowPlus2m ? new Date(slot.startsAt) : nowPlus2m;
-    const durationMs = Math.max(
-      15 * 60 * 1000,
-      new Date(slot.endsAt).getTime() - new Date(slot.startsAt).getTime(),
-    );
-    const slotEnd = new Date(slotStart.getTime() + durationMs);
-
-    const provisionSlotEvent = async (suffix = "") => {
-      let provisioned: Awaited<ReturnType<typeof ensureScheduledOneOnOneEvent>>;
+    // Only issue the selected price tier on a new private event. Never substitute
+    // a paid ticket when TapIn didn't provision the zero-price definition.
+    const free = finalPriceCents === 0;
+    let cachedResponse: NextResponse | undefined;
+    const cachedTicket = free ? slot.tapinFreeTicketId : slot.tapinPaidTicketId;
+    if (slot.tapinScheduledEventId && cachedTicket) {
       try {
-        provisioned = await ensureScheduledOneOnOneEvent({
-          communityHandle: celebrity.tapinCommunityHandle,
-          idempotencyKey: `acmefans-slot-${celebrity.tapinCommunityHandle}-${slot.id}${suffix}`,
-          title: slot.title,
-          description: slot.description,
-          startTime: slotStart.toISOString(),
-          endTime: slotEnd.toISOString(),
-          timezone: slot.timezone,
-          priceCents: slot.priceCents,
-          freeOnly: slot.priceCents === 0,
-        });
-      } catch (err) {
-        if (finalPriceCents === 0 && err instanceof TapInError && err.status === 400) {
-          provisioned = await ensureScheduledOneOnOneEvent({
-            communityHandle: celebrity.tapinCommunityHandle,
-            idempotencyKey: `acmefans-slot-${celebrity.tapinCommunityHandle}-${slot.id}${suffix}-free`,
-            title: slot.title,
-            description: slot.description,
-            startTime: slotStart.toISOString(),
-            endTime: slotEnd.toISOString(),
-            timezone: slot.timezone,
-            priceCents: 0,
-            freeOnly: true,
-          });
-        } else {
-          throw err;
-        }
+        cachedResponse = await checkout(slot.tapinScheduledEventId, cachedTicket, 201);
+      } catch (error) {
+        if (!(error instanceof TapInError && error.status === 404)) throw error;
       }
-
-      await db
-        .update(sessionSlots)
-        .set({
-          tapinScheduledEventId: provisioned.scheduledEventId,
-          tapinPaidTicketId: provisioned.paidTicketId,
-          tapinFreeTicketId: provisioned.freeTicketId,
-        })
-        .where(eq(sessionSlots.id, slot.id));
-
-      return provisioned;
-    };
-
-    const hadCachedEvent = Boolean(scheduledEventId);
-    if (!scheduledEventId) {
-      const provisioned = await provisionSlotEvent();
-      scheduledEventId = provisioned.scheduledEventId;
-      paidTicketId = provisioned.paidTicketId;
-      freeTicketId = provisioned.freeTicketId;
     }
+    const provisioned = cachedResponse && slot.tapinScheduledEventId ? {
+      scheduledEventId: slot.tapinScheduledEventId,
+      paidTicketId: slot.tapinPaidTicketId,
+      freeTicketId: slot.tapinFreeTicketId,
+    } : await ensureScheduledOneOnOneEvent({
+      communityHandle: handle,
+      idempotencyKey: `acmefans-${handle}-${slot.id}-${free ? "free" : "paid"}`,
+      title: slot.title, description: slot.description,
+      startTime: slot.startsAt, endTime: slot.endsAt, timezone: slot.timezone,
+      priceCents: slot.priceCents, freeOnly: free, paidOnly: !free,
+    });
+    const { scheduledEventId, paidTicketId, freeTicketId } = provisioned;
+    const ticketId = free ? freeTicketId : paidTicketId;
+    if (!scheduledEventId || !ticketId) throw new TapInError(502, "Requested ticket unavailable.");
 
-    let chosenTicketId = finalPriceCents === 0 ? freeTicketId ?? paidTicketId : paidTicketId;
-    const tapinCouponCode = finalPriceCents > 0 ? appliedCoupon?.tapinCouponCode ?? celebrity.tapinCouponCode : null;
-
-    let signInLink: Awaited<ReturnType<typeof createSignInLink>>;
-    try {
-      signInLink = await createSignInLink({
-        communityHandle: celebrity.tapinCommunityHandle,
-        user: tapInUser,
-        role: "viewer",
-        scheduledEventId,
-        ticketId: chosenTicketId,
-        couponCode: tapinCouponCode,
+    // One transaction fences competing fans and stores correlation before the
+    // one-use checkout link can leave this server. No network calls inside it.
+    const reserved = await db.transaction(async tx => {
+      const [claimed] = await tx.update(sessionSlots).set({
+        status: "booked", tapinScheduledEventId: scheduledEventId,
+        tapinPaidTicketId: paidTicketId, tapinFreeTicketId: freeTicketId,
+      }).where(and(
+        eq(sessionSlots.id, slot.id), eq(sessionSlots.status, "open"),
+        isInstant(slot.id) ? communityIdle(celebrity.id) : undefined,
+        gt(sessionSlots.startsAt, new Date().toISOString()),
+        notExists(tx.select().from(bookings).where(eq(bookings.slotId, slot.id))),
+      )).returning({ id: sessionSlots.id });
+      if (!claimed) return false;
+      await tx.insert(bookings).values({
+        id: bookingId, userId: session.user.id, celebrityId: celebrity.id, slotId: slot.id,
+        originalPriceCents, discountCents, finalPriceCents, couponCode: appliedCoupon?.code,
+        status: "pending_checkout", tapinScheduledEventId: scheduledEventId, tapinTicketId: ticketId,
       });
-    } catch (err) {
-      if (hadCachedEvent && err instanceof TapInError && err.status === 404) {
-        const provisioned = await provisionSlotEvent(`-r${Date.now()}`);
-        scheduledEventId = provisioned.scheduledEventId;
-        paidTicketId = provisioned.paidTicketId;
-        freeTicketId = provisioned.freeTicketId;
-        chosenTicketId = finalPriceCents === 0 ? freeTicketId ?? paidTicketId : paidTicketId;
-        signInLink = await createSignInLink({
-          communityHandle: celebrity.tapinCommunityHandle,
-          user: tapInUser,
-          role: "viewer",
-          scheduledEventId,
-          ticketId: chosenTicketId,
-          couponCode: tapinCouponCode,
-        });
-      } else {
-        throw err;
-      }
-    }
-
-    await db
-      .insert(bookings)
-      .values({
-        id: bookingId,
-        userId: session.user.id,
-        celebrityId: celebrity.id,
-        slotId: slot.id,
-        originalPriceCents,
-        discountCents,
-        finalPriceCents,
-        couponCode: appliedCoupon?.code ?? null,
-        status: "confirmed",
-        tapinScheduledEventId: scheduledEventId,
-        tapinTicketId: chosenTicketId,
-      })
-      .onConflictDoNothing();
-
-    return NextResponse.json(
-      {
-        bookingId,
-        checkoutUrl: signInLink.url,
-        finalPriceCents,
-      },
-      { status: 201, headers: { "Cache-Control": "no-store" } },
-    );
+      await tx.insert(ticketSessions).values({
+        bookingId, communityHandle: handle, eventId: scheduledEventId, deadline: Date.parse(slot.endsAt),
+      });
+      return true;
+    });
+    if (!reserved) return conflict();
+    return cachedResponse ?? await checkout(scheduledEventId, ticketId, 201);
   } catch (error) {
-    const message = error instanceof TapInError ? error.message : "Could not start checkout right now.";
-    const status = error instanceof TapInError && error.status >= 400 && error.status < 600 ? error.status : 502;
-    return NextResponse.json({ error: message }, { status });
+    const status = error instanceof TapInError ? error.status : 502;
+    return NextResponse.json({ error: "Could not start checkout. Check My Sessions to resume." }, { status });
   }
 }

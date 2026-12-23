@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
-import { count, eq } from "drizzle-orm";
+import { and, count, eq, notExists } from "drizzle-orm";
 
 import * as schema from "./schema";
 import { buildUpcomingSlots, communityHandleFor, PROMO_COUPON_CODE, SEED_CELEBRITIES } from "./seed-data";
@@ -126,6 +126,21 @@ async function bootstrapDatabase(): Promise<void> {
       "tapin_ticket_id" text,
       "created_at" integer NOT NULL DEFAULT (unixepoch() * 1000)
     );
+    CREATE TABLE IF NOT EXISTS "ticket_sessions" (
+      booking_id text PRIMARY KEY NOT NULL REFERENCES bookings(id) ON DELETE CASCADE,
+      community_handle text NOT NULL,
+      event_id text NOT NULL UNIQUE,
+      purchase_id text UNIQUE,
+      phase text NOT NULL DEFAULT 'pending',
+      deadline integer NOT NULL,
+      lease_until integer NOT NULL DEFAULT 0,
+      callback_hash text,
+      sandbox text,
+      room_id text
+    );
+    CREATE INDEX IF NOT EXISTS bookings_slot ON bookings(slot_id);
+    CREATE UNIQUE INDEX IF NOT EXISTS instant_offer ON session_slots(celebrity_id)
+      WHERE status = 'open' AND id GLOB 'instant-*';
   `);
 
   const [{ value: celebCount }] = await db.select({ value: count() }).from(schema.celebrities);
@@ -181,14 +196,11 @@ async function bootstrapDatabase(): Promise<void> {
             tapinPaidTicketId: null,
             tapinFreeTicketId: null,
           })
-          .where(eq(schema.sessionSlots.celebrityId, celeb.id));
-        await db
-          .update(schema.bookings)
-          .set({
-            tapinScheduledEventId: null,
-            tapinTicketId: null,
-          })
-          .where(eq(schema.bookings.celebrityId, celeb.id));
+          .where(and(
+            eq(schema.sessionSlots.celebrityId, celeb.id),
+            eq(schema.sessionSlots.status, "open"),
+            notExists(db.select().from(schema.bookings).where(eq(schema.bookings.slotId, schema.sessionSlots.id))),
+          ));
       }
     }
   }

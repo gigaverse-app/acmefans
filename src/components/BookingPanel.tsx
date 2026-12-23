@@ -9,7 +9,6 @@ import {
   createClientIdempotencyKey,
   usePendingCommunityRetry,
 } from "@/components/CommunitySetupNotice";
-import { CopyHostLinkButton } from "@/components/CopyHostLinkButton";
 import { useCoupon } from "@/components/CouponContext";
 import {
   COMMUNITY_SETUP_TIMED_OUT_MESSAGE,
@@ -18,6 +17,7 @@ import {
 import { formatSlotTime, formatUsd } from "@/lib/format";
 
 export interface BookableSlotOption {
+  instant: boolean;
   id: string;
   title: string;
   startsAt: string;
@@ -33,7 +33,6 @@ interface PendingBookingPayload {
 }
 
 interface BookingPanelProps {
-  celebrityId: string;
   celebrityName: string;
   celebritySlug: string;
   durationMinutes: number;
@@ -42,7 +41,6 @@ interface BookingPanelProps {
 }
 
 export function BookingPanel({
-  celebrityId,
   celebrityName,
   celebritySlug,
   durationMinutes,
@@ -75,6 +73,7 @@ export function BookingPanel({
     });
     const data = (await response.json().catch(() => ({}))) as {
       checkoutUrl?: string;
+      bookingId?: string;
       error?: string;
     };
 
@@ -86,20 +85,19 @@ export function BookingPanel({
       return { kind: "unauthorized" as const };
     }
 
-    if (!response.ok || !data.checkoutUrl) {
+    if (!response.ok || !data.checkoutUrl || !data.bookingId) {
       return {
         kind: "error" as const,
         error: data.error || "Could not start booking. Please try again.",
       };
     }
 
-    return { kind: "ready" as const, checkoutUrl: data.checkoutUrl };
+    return { kind: "ready" as const, checkoutUrl: data.checkoutUrl, bookingId: data.bookingId };
   }, []);
 
   const {
     pending,
     checking,
-    secondsRemaining,
     startWaiting,
     clearWaiting,
     checkNow,
@@ -114,7 +112,7 @@ export function BookingPanel({
         startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
       } else if (result.kind === "ready") {
         clearWaiting();
-        window.location.assign(result.checkoutUrl);
+        router.push("/bookings?watch=" + result.bookingId);
       } else if (result.kind === "unauthorized") {
         clearWaiting();
         router.push(`/signin?callbackUrl=${encodeURIComponent(`/talent/${celebritySlug}`)}`);
@@ -158,8 +156,16 @@ export function BookingPanel({
       idempotencyKey: createClientIdempotencyKey(),
     };
 
+    // Reserve the checkout tab during the user gesture. The original tab
+    // follows the verified booking, even if the checkout site never redirects.
+    const tab = window.open("about:blank", "_blank");
+    if (tab) {
+      tab.opener = null;
+      tab.document.body.textContent = "Opening ticket checkout…";
+    }
     try {
       const result = await submitBookingRequest(payload);
+      if (result.kind !== "ready") tab?.close();
       if (result.kind === "pending") {
         startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
         setSubmitting(false);
@@ -179,9 +185,10 @@ export function BookingPanel({
       }
 
       clearWaiting();
-      // Redirect browser straight to ticket checkout (seamless SSO — zero separate signup)
-      window.location.assign(result.checkoutUrl);
+      if (tab && !tab.closed) tab.location.replace(result.checkoutUrl);
+      router.push("/bookings?watch=" + result.bookingId);
     } catch {
+      tab?.close();
       setBookingError("Network error while creating your booking.");
       setSubmitting(false);
     }
@@ -236,9 +243,9 @@ export function BookingPanel({
                 }`}
               >
                 <div>
-                  <p className="text-sm font-semibold">{dayLabel}</p>
+                  <p className="text-sm font-semibold">{slot.instant ? "Start after checkout" : dayLabel}</p>
                   <p className={`text-xs ${isSelected ? "text-neutral-300" : "text-neutral-500"}`}>
-                    {timeLabel} · {durationMinutes} min private video
+                    {slot.instant ? "Prerecorded host" : timeLabel} · {durationMinutes} min private video
                   </p>
                 </div>
                 <span
@@ -341,7 +348,6 @@ export function BookingPanel({
           <CommunitySetupNotice
             message={pending.message}
             detail={`Holding your 1:1 booking with ${celebrityName}. You'll continue to checkout automatically.`}
-            secondsRemaining={secondsRemaining}
             checking={checking}
             onCheckNow={checkNow}
             onCancel={clearWaiting}
@@ -385,23 +391,11 @@ export function BookingPanel({
 
       <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs text-neutral-500">
         <Lock className="h-3.5 w-3.5" />
-        Instant ticket &amp; live room access — no extra account required.
+        {selectedSlot?.instant
+          ? "Demo with a prerecorded host. Your room starts after checkout."
+          : "No extra account required."}
       </p>
 
-      {isSignedIn && (
-        <div className="mt-5 rounded-2xl border border-stone-200 bg-stone-50/70 p-4">
-          <p className="text-xs font-semibold text-neutral-900">
-            Test live 1:1 right now as Celebrity + Fan
-          </p>
-          <p className="mt-1 text-xs text-neutral-600">
-            Mint a 1-time host link as <strong>{celebrityName}</strong> (separate account), open it in an
-            Incognito window to go live, then join from <strong>My Sessions</strong> here.
-          </p>
-          <div className="mt-3 flex justify-end">
-            <CopyHostLinkButton celebrityId={celebrityId} celebrityName={celebrityName} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

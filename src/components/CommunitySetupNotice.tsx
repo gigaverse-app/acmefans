@@ -188,7 +188,7 @@ export function usePendingCommunityRetry<TPayload>(options: {
 interface CommunitySetupNoticeProps {
   message?: string;
   detail?: string;
-  secondsRemaining: number;
+  secondsRemaining?: number;
   checking: boolean;
   onCheckNow: () => void;
   onCancel: () => void;
@@ -222,7 +222,9 @@ export function CommunitySetupNotice({
           <p className="mt-1 text-xs text-amber-800">
             {checking
               ? "Checking if the room is ready..."
-              : `Checking again automatically in ${secondsRemaining}s. Safe to reload — we'll continue automatically once it's ready.`}
+              : secondsRemaining === undefined
+                ? "We’ll check automatically. It’s safe to reload."
+                : `Checking again automatically in ${secondsRemaining}s. Safe to reload — we'll continue automatically once it's ready.`}
           </p>
           <div className="mt-3 flex flex-wrap items-center gap-2">
             <button

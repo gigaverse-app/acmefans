@@ -3,7 +3,8 @@ import { ShieldCheck, Sparkles, Video } from "lucide-react";
 
 import { MarketplaceGrid, type MarketplaceCelebrity } from "@/components/MarketplaceGrid";
 import { db, ensureDbReady } from "@/db";
-import { celebrities, sessionSlots } from "@/db/schema";
+import { availableSlots, isInstant } from "@/lib/offers";
+import { celebrities } from "@/db/schema";
 
 export const dynamic = "force-dynamic";
 
@@ -11,11 +12,12 @@ export default async function HomePage() {
   await ensureDbReady();
 
   const allCelebrities = await db.select().from(celebrities).orderBy(asc(celebrities.name));
-  const allSlots = await db.select().from(sessionSlots).orderBy(asc(sessionSlots.startsAt));
+  const allSlots = await availableSlots();
 
+  const instant = new Set(allSlots.filter(s => isInstant(s.id)).map(s => s.celebrityId));
   const nextSlotByCelebrity = new Map<string, string>();
   for (const slot of allSlots) {
-    if (slot.status === "open" && !nextSlotByCelebrity.has(slot.celebrityId)) {
+    if (!nextSlotByCelebrity.has(slot.celebrityId)) {
       nextSlotByCelebrity.set(slot.celebrityId, slot.startsAt);
     }
   }
@@ -36,6 +38,7 @@ export default async function HomePage() {
       sessionDurationMinutes: celeb.sessionDurationMinutes,
       priceCents: celeb.priceCents,
       isLiveNow: celeb.isLiveNow,
+      busy: celeb.isLiveNow && !instant.has(celeb.id),
       nextSlotIso: nextSlotByCelebrity.get(celeb.id) ?? null,
     }));
 

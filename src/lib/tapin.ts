@@ -6,6 +6,7 @@
  * (checkout + live rooms). There is no mock or sandbox fallback.
  */
 
+import { z } from "zod";
 import { normalizeEmail } from "@/lib/auth-verified-email";
 import { DEFAULT_COMMUNITY_SETUP_RETRY_SECONDS } from "@/lib/community-setup";
 
@@ -113,6 +114,7 @@ async function tapinRawRequest<T>(
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
     cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (!response.ok) {
@@ -256,7 +258,7 @@ export async function ensureCommunity(params: {
 /**
  * Provision a 1:1 scheduled event on TapIn with interactive ticketing.
  *
- * Includes both the full-price paid 1:1 ticket (when a Stripe connected account
+ * Studio slots include both the full-price paid 1:1 ticket (when a Stripe connected account
  * is enabled) and a $0 promo pass ticket (price: 0) so the ACMEFREE 100%-off
  * banner coupon can nullify checkout cost to $0 via TapIn's zero-price ticket claim.
  */
@@ -270,37 +272,21 @@ export async function ensureScheduledOneOnOneEvent(params: {
   timezone: string;
   priceCents: number;
   freeOnly?: boolean;
+  paidOnly?: boolean;
 }): Promise<{
   scheduledEventId: string;
   paidTicketId: string | null;
   freeTicketId: string | null;
 }> {
-  const tickets = params.freeOnly
-    ? [
-        {
-          type: "interactive",
-          name: "1:1 Promo Pass (100% Off)",
-          description: "Private 1:1 live video session — $0 with promo code",
-          price: 0,
-          attendanceLimit: 1,
-        },
-      ]
-    : [
-        {
-          type: "interactive",
-          name: "1:1 Private Session",
-          description: "Private 1:1 live video session",
-          price: params.priceCents,
-          attendanceLimit: 1,
-        },
-        {
-          type: "interactive",
-          name: "1:1 Promo Pass (100% Off)",
-          description: "Private 1:1 live video session — $0 with promo code",
-          price: 0,
-          attendanceLimit: 1,
-        },
-      ];
+  const paidTicket = {
+    type: "interactive", name: "1:1 Private Session", description: "Private 1:1 live video session",
+    price: params.priceCents, attendanceLimit: 1,
+  };
+  const promoTicket = {
+    ...paidTicket, name: "1:1 Promo Pass (100% Off)", description: "Private 1:1 live video session with promo code",
+    price: 0,
+  };
+  const tickets = params.freeOnly ? [promoTicket] : params.paidOnly ? [paidTicket] : [paidTicket, promoTicket];
 
   const created = await tapinRequest<TapInScheduledEvent>(
     "POST",
@@ -316,7 +302,7 @@ export async function ensureScheduledOneOnOneEvent(params: {
     { "Idempotency-Key": params.idempotencyKey },
   );
 
-  const paid = created.tickets.find((t) => t.price > 0) ?? null;
+  const paid = created.tickets.find((t) => t.price > 0 && t.price === params.priceCents) ?? null;
   const free = created.tickets.find((t) => t.price === 0) ?? null;
 
   return {
@@ -378,4 +364,36 @@ export async function createSignInLink(params: {
     url: rewriteWebOrigin(link.url),
     expiresAt: link.expiresAt,
   };
+}
+
+interface EventRef {
+  communityHandle: string;
+  eventId: string;
+}
+
+function eventPath({ communityHandle, eventId }: EventRef) {
+  return `/v1/communities/${encodeURIComponent(communityHandle)}/scheduled-events/${encodeURIComponent(eventId)}`;
+}
+
+export async function eventIsLive(ref: EventRef) {
+  const event = await tapinRequest<TapInScheduledEvent & { status: string }>("GET", eventPath(ref));
+  return event.scheduledEventId === ref.eventId && event.status === "STARTED";
+}
+
+export async function startBroadcast(ref: EventRef, celebrity: { id: string; name: string }) {
+  const [firstName, ...rest] = celebrity.name.split(" ");
+  const data = await tapinRequest("POST", eventPath(ref) + "/broadcast/start", {
+    host: { id: `acmefans_host_${celebrity.id}`, firstName, lastName: rest.join(" ") || undefined },
+  });
+  return z.object({
+    scheduledEventId: z.literal(ref.eventId),
+    roomId: z.string().min(1),
+    livekitUrl: z.string().url().startsWith("wss://"),
+    token: z.string().min(1),
+    expiresAt: z.string().refine(value => Date.parse(value) > Date.now()),
+  }).parse(data);
+}
+
+export async function endBroadcast(ref: EventRef, roomId: string) {
+  await tapinRequest("POST", eventPath(ref) + "/broadcast/end", { roomId });
 }

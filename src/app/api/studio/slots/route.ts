@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { db, ensureDbReady } from "@/db";
 import { celebrities, sessionSlots } from "@/db/schema";
+import { canUseStudio } from "@/lib/studio-access";
 import { auth } from "@/lib/auth";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
 import { deterministicId } from "@/lib/idempotency";
@@ -28,6 +29,8 @@ export async function POST(request: NextRequest) {
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Please sign in first." }, { status: 401 });
   }
+
+  if (!canUseStudio(session.user)) return NextResponse.json({ error: "Studio access required." }, { status: 403 });
 
   let body: unknown;
   try {
