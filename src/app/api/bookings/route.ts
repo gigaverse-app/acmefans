@@ -1,10 +1,13 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities, coupons, sessionSlots } from "@/db/schema";
 import { auth } from "@/lib/auth";
+import { tapInUserFromSession } from "@/lib/auth-verified-email";
+import { communitySetupPendingResponse } from "@/lib/community-setup-response";
+import { deterministicId } from "@/lib/idempotency";
 import {
   createSignInLink,
   ensureCommunity,
@@ -15,6 +18,7 @@ import {
 const createBookingSchema = z.object({
   slotId: z.string().min(1),
   couponCode: z.string().trim().max(64).optional().nullable(),
+  idempotencyKey: z.string().trim().min(1).max(128).optional().nullable(),
 });
 
 export async function POST(request: NextRequest) {
@@ -70,14 +74,56 @@ export async function POST(request: NextRequest) {
   const discountCents = appliedCoupon ? Math.round((originalPriceCents * appliedCoupon.percentOff) / 100) : 0;
   const finalPriceCents = Math.max(0, originalPriceCents - discountCents);
 
-  const bookingId = `bkg_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+  const idempotencyKey =
+    parsed.data.idempotencyKey?.trim() || request.headers.get("idempotency-key")?.trim() || null;
+  const bookingId = idempotencyKey
+    ? deterministicId("bkg", `${session.user.id}:${slot.id}:${idempotencyKey}`, 14)
+    : `bkg_${crypto.randomUUID().replace(/-/g, "").slice(0, 14)}`;
+
+  const tapInUser = tapInUserFromSession(session.user);
 
   try {
-    await ensureCommunity({
+    if (idempotencyKey) {
+      const [existingBooking] = await db
+        .select()
+        .from(bookings)
+        .where(and(eq(bookings.id, bookingId), eq(bookings.userId, session.user.id)))
+        .limit(1);
+
+      if (existingBooking?.tapinScheduledEventId) {
+        const tapinCouponCode =
+          existingBooking.finalPriceCents > 0
+            ? appliedCoupon?.tapinCouponCode ?? celebrity.tapinCouponCode
+            : null;
+        const signInLink = await createSignInLink({
+          communityHandle: celebrity.tapinCommunityHandle,
+          user: tapInUser,
+          role: "viewer",
+          scheduledEventId: existingBooking.tapinScheduledEventId,
+          ticketId: existingBooking.tapinTicketId,
+          couponCode: tapinCouponCode,
+        });
+
+        return NextResponse.json(
+          {
+            bookingId: existingBooking.id,
+            checkoutUrl: signInLink.url,
+            finalPriceCents: existingBooking.finalPriceCents,
+          },
+          { status: 200, headers: { "Cache-Control": "no-store" } },
+        );
+      }
+    }
+
+    const community = await ensureCommunity({
       handle: celebrity.tapinCommunityHandle,
       name: celebrity.name,
       description: celebrity.tagline,
     });
+
+    if (community.setupStatus === "pending") {
+      return communitySetupPendingResponse(community.retryAfterSeconds, celebrity.name);
+    }
 
     let scheduledEventId = slot.tapinScheduledEventId;
     let paidTicketId = slot.tapinPaidTicketId;
@@ -143,29 +189,29 @@ export async function POST(request: NextRequest) {
 
     const signInLink = await createSignInLink({
       communityHandle: celebrity.tapinCommunityHandle,
-      user: {
-        id: session.user.id,
-        name: session.user.name || session.user.email || "AcmeFan",
-      },
+      user: tapInUser,
       role: "viewer",
       scheduledEventId,
       ticketId: chosenTicketId,
       couponCode: tapinCouponCode,
     });
 
-    await db.insert(bookings).values({
-      id: bookingId,
-      userId: session.user.id,
-      celebrityId: celebrity.id,
-      slotId: slot.id,
-      originalPriceCents,
-      discountCents,
-      finalPriceCents,
-      couponCode: appliedCoupon?.code ?? null,
-      status: "confirmed",
-      tapinScheduledEventId: scheduledEventId,
-      tapinTicketId: chosenTicketId,
-    });
+    await db
+      .insert(bookings)
+      .values({
+        id: bookingId,
+        userId: session.user.id,
+        celebrityId: celebrity.id,
+        slotId: slot.id,
+        originalPriceCents,
+        discountCents,
+        finalPriceCents,
+        couponCode: appliedCoupon?.code ?? null,
+        status: "confirmed",
+        tapinScheduledEventId: scheduledEventId,
+        tapinTicketId: chosenTicketId,
+      })
+      .onConflictDoNothing();
 
     return NextResponse.json(
       {

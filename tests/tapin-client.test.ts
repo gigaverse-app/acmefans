@@ -4,6 +4,17 @@ import type { AddressInfo } from "node:net";
 import { afterEach, describe, test } from "node:test";
 
 import {
+  mapGoogleProfileToUser,
+  resolveJwtEmailVerified,
+  tapInUserFromSession,
+} from "../src/lib/auth-verified-email";
+import {
+  COMMUNITY_SETUP_PENDING_CODE,
+  COMMUNITY_SETUP_PENDING_MESSAGE,
+  isCommunitySetupPendingResponse,
+} from "../src/lib/community-setup";
+import { deterministicId } from "../src/lib/idempotency";
+import {
   createSignInLink,
   ensureCommunity,
   ensureScheduledOneOnOneEvent,
@@ -112,6 +123,7 @@ describe("TapIn Developer API client", () => {
         description: "Indie pop singer",
       });
       assert.equal(community.handle, "acmefans_elena_vance");
+      assert.equal(community.setupStatus, "ready");
 
       const event = await ensureScheduledOneOnOneEvent({
         communityHandle: community.handle,
@@ -152,5 +164,334 @@ describe("TapIn Developer API client", () => {
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
+  });
+
+  test("createSignInLink sends email only when verified, for both fans and studio hosts", async () => {
+    const payloads: unknown[] = [];
+    const server = http.createServer(async (req, res) => {
+      payloads.push(await readJsonBody(req));
+      res.writeHead(201, { "Content-Type": "application/json" });
+      res.end(
+        JSON.stringify({
+          url: "https://tapin.io/auth/handoff?partnerCode=tok",
+          expiresAt: "2026-12-20T01:00:00Z",
+        }),
+      );
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      process.env.TAPIN_API_KEY = "test-pat-key";
+      process.env.TAPIN_API_URL = `http://127.0.0.1:${port}`;
+      delete process.env.TAPIN_WEB_ORIGIN;
+
+      await createSignInLink({
+        communityHandle: "acmefans_elena_vance",
+        user: {
+          id: "fan-1",
+          name: "Ava Fan",
+          email: "  Ava@Example.com  ",
+          emailVerified: true,
+        },
+        role: "viewer",
+      });
+
+      await createSignInLink({
+        communityHandle: "acmefans_elena_vance",
+        user: {
+          id: "host-1",
+          name: "Elena Vance",
+          email: "host@example.com",
+          emailVerified: true,
+        },
+        role: "host",
+      });
+
+      await createSignInLink({
+        communityHandle: "acmefans_elena_vance",
+        user: {
+          id: "fan-unverified",
+          name: "Demo Fan",
+          email: "demo@example.com",
+          emailVerified: false,
+        },
+        role: "viewer",
+      });
+
+      await createSignInLink({
+        communityHandle: "acmefans_elena_vance",
+        user: {
+          id: "fan-missing-flag",
+          name: "Unchecked Fan",
+          email: "unchecked@example.com",
+        },
+        role: "viewer",
+      });
+
+      await createSignInLink({
+        communityHandle: "acmefans_elena_vance",
+        user: {
+          id: "fan-blank",
+          name: "Blank Email",
+          email: "   ",
+          emailVerified: true,
+        },
+        role: "viewer",
+      });
+
+      assert.deepEqual(payloads[0], {
+        user: { id: "fan-1", firstName: "Ava", lastName: "Fan", email: "ava@example.com" },
+        role: "viewer",
+      });
+      assert.deepEqual(payloads[1], {
+        user: { id: "host-1", firstName: "Elena", lastName: "Vance", email: "host@example.com" },
+        role: "host",
+      });
+      assert.deepEqual(payloads[2], {
+        user: { id: "fan-unverified", firstName: "Demo", lastName: "Fan" },
+        role: "viewer",
+      });
+      assert.deepEqual(payloads[3], {
+        user: { id: "fan-missing-flag", firstName: "Unchecked", lastName: "Fan" },
+        role: "viewer",
+      });
+      assert.deepEqual(payloads[4], {
+        user: { id: "fan-blank", firstName: "Blank", lastName: "Email" },
+        role: "viewer",
+      });
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+
+  test("ensureCommunity handles 202 pending, 503 pending, 201 ready, 409 ready, and failed setup", async () => {
+    const queue: Array<{ status: number; headers?: Record<string, string>; body: unknown }> = [
+      {
+        status: 202,
+        headers: { "Retry-After": "30" },
+        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "pending" },
+      },
+      {
+        status: 202,
+        headers: { "Retry-After": "45" },
+        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "pending" },
+      },
+      {
+        status: 503,
+        body: { detail: "Community provisioning still in progress" },
+      },
+      {
+        status: 201,
+        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "ready" },
+      },
+      {
+        status: 409,
+        body: { detail: "Community already exists" },
+      },
+      {
+        status: 201,
+        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "failed" },
+      },
+    ];
+
+    const server = http.createServer((_req, res) => {
+      const next = queue.shift();
+      assert.ok(next, "Unexpected extra request");
+      res.writeHead(next.status, {
+        "Content-Type": "application/json",
+        ...(next.headers ?? {}),
+      });
+      res.end(JSON.stringify(next.body));
+    });
+
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
+    const { port } = server.address() as AddressInfo;
+
+    try {
+      process.env.TAPIN_API_KEY = "test-pat-key";
+      process.env.TAPIN_API_URL = `http://127.0.0.1:${port}`;
+
+      const params = {
+        handle: "acmefans_elena_vance",
+        name: "Elena Vance",
+        description: "Indie pop singer",
+      };
+
+      const pending30 = await ensureCommunity(params);
+      assert.deepEqual(pending30, {
+        handle: "acmefans_elena_vance",
+        name: "Elena Vance",
+        setupStatus: "pending",
+        retryAfterSeconds: 30,
+      });
+
+      const pending45 = await ensureCommunity(params);
+      assert.deepEqual(pending45, {
+        handle: "acmefans_elena_vance",
+        name: "Elena Vance",
+        setupStatus: "pending",
+        retryAfterSeconds: 45,
+      });
+
+      const pending503 = await ensureCommunity(params);
+      assert.deepEqual(pending503, {
+        handle: "acmefans_elena_vance",
+        name: "Elena Vance",
+        setupStatus: "pending",
+        retryAfterSeconds: 30,
+      });
+
+      const ready201 = await ensureCommunity(params);
+      assert.deepEqual(ready201, {
+        handle: "acmefans_elena_vance",
+        name: "Elena Vance",
+        setupStatus: "ready",
+      });
+
+      const ready409 = await ensureCommunity(params);
+      assert.deepEqual(ready409, {
+        handle: "acmefans_elena_vance",
+        name: "Elena Vance",
+        setupStatus: "ready",
+      });
+
+      await assert.rejects(() => ensureCommunity(params), TapInError);
+
+      // Missing local API key must still throw TapInError (never masked as 503 pending)
+      delete process.env.TAPIN_API_KEY;
+      await assert.rejects(() => ensureCommunity(params), TapInError);
+    } finally {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
+});
+
+describe("Verified Google email and idempotency helpers", () => {
+  test("maps Google OIDC profile email_verified accurately", () => {
+    const verified = mapGoogleProfileToUser({
+      sub: "google-sub-1",
+      name: "Ava Fan",
+      email: "Ava@Example.com",
+      email_verified: true,
+      picture: "https://example.com/ava.png",
+    });
+    assert.equal(verified.email, "ava@example.com");
+    assert.ok(verified.emailVerified instanceof Date);
+
+    const unverified = mapGoogleProfileToUser({
+      sub: "google-sub-2",
+      name: "Unverified Fan",
+      email: "unverified@example.com",
+      email_verified: false,
+    });
+    assert.equal(unverified.email, "unverified@example.com");
+    assert.equal(unverified.emailVerified, null);
+  });
+
+  test("resolves JWT emailVerified strictly from verified Google sign-in", () => {
+    assert.equal(
+      resolveJwtEmailVerified({
+        previous: undefined,
+        provider: "google",
+        profile: { email: "ava@example.com", email_verified: true },
+      }),
+      true,
+    );
+    assert.equal(
+      resolveJwtEmailVerified({
+        previous: true,
+        provider: "google",
+        profile: { email: "ava@example.com", email_verified: false },
+      }),
+      false,
+    );
+    assert.equal(
+      resolveJwtEmailVerified({
+        previous: true,
+        provider: "demo-fan",
+        profile: undefined,
+      }),
+      false,
+    );
+    assert.equal(
+      resolveJwtEmailVerified({
+        previous: true,
+        provider: undefined,
+        profile: undefined,
+      }),
+      true,
+    );
+    assert.equal(
+      resolveJwtEmailVerified({
+        previous: undefined,
+        provider: undefined,
+        profile: undefined,
+      }),
+      false,
+    );
+  });
+
+  test("builds TapIn user payload from session for fan and studio host", () => {
+    const fan = tapInUserFromSession({
+      id: "u1",
+      name: "Ava Fan",
+      email: "ava@example.com",
+      emailIsVerified: true,
+    });
+    assert.deepEqual(fan, {
+      id: "u1",
+      name: "Ava Fan",
+      email: "ava@example.com",
+      emailVerified: true,
+    });
+
+    const host = tapInUserFromSession(
+      {
+        id: "u1",
+        name: "Ava Host",
+        email: "ava@example.com",
+        emailIsVerified: true,
+      },
+      "Elena Vance",
+    );
+    assert.deepEqual(host, {
+      id: "u1",
+      name: "Elena Vance",
+      email: "ava@example.com",
+      emailVerified: true,
+    });
+
+    const demoFan = tapInUserFromSession({
+      id: "u2",
+      name: "Demo Fan",
+      email: "demo@acmefans.demo",
+      emailIsVerified: false,
+    });
+    assert.deepEqual(demoFan, {
+      id: "u2",
+      name: "Demo Fan",
+      emailVerified: false,
+    });
+  });
+
+  test("generates stable deterministic IDs and recognizes pending setup payloads", () => {
+    const id1 = deterministicId("bkg", "user-1:slot-1:key-abc", 14);
+    const id2 = deterministicId("bkg", "user-1:slot-1:key-abc", 14);
+    const id3 = deterministicId("bkg", "user-1:slot-1:key-def", 14);
+    assert.equal(id1, id2);
+    assert.notEqual(id1, id3);
+    assert.match(id1, /^bkg_[a-f0-9]{14}$/);
+
+    assert.equal(
+      isCommunitySetupPendingResponse({
+        status: COMMUNITY_SETUP_PENDING_CODE,
+        message: COMMUNITY_SETUP_PENDING_MESSAGE,
+        retryAfterSeconds: 30,
+      }),
+      true,
+    );
+    assert.equal(isCommunitySetupPendingResponse({ error: "boom" }), false);
   });
 });

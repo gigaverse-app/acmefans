@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities } from "@/db/schema";
 import { auth } from "@/lib/auth";
+import { tapInUserFromSession } from "@/lib/auth-verified-email";
 import { createSignInLink, TapInError } from "@/lib/tapin";
 
 export async function GET(
@@ -44,10 +45,7 @@ export async function GET(
   try {
     const link = await createSignInLink({
       communityHandle: celebrity.tapinCommunityHandle,
-      user: {
-        id: session.user.id,
-        name: session.user.name || session.user.email || "AcmeFan",
-      },
+      user: tapInUserFromSession(session.user),
       role: "viewer",
       ...(mode === "checkout" && booking.tapinScheduledEventId
         ? {
