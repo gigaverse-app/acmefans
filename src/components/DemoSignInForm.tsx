@@ -6,7 +6,6 @@ import { useState, type FormEvent } from "react";
 
 export function DemoSignInForm({ callbackUrl }: { callbackUrl: string }) {
   const [name, setName] = useState("Alex Rivera");
-  const [email, setEmail] = useState("alex@acmefans.demo");
   const [loading, setLoading] = useState(false);
 
   const onSubmit = async (e: FormEvent) => {
@@ -14,7 +13,6 @@ export function DemoSignInForm({ callbackUrl }: { callbackUrl: string }) {
     setLoading(true);
     await signIn("demo-fan", {
       name,
-      email,
       callbackUrl,
     });
   };
@@ -31,16 +29,7 @@ export function DemoSignInForm({ callbackUrl }: { callbackUrl: string }) {
           className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-neutral-900 focus:border-neutral-900 focus:outline-none"
         />
       </div>
-      <div>
-        <label className="mb-1 block text-xs font-medium text-neutral-700">Email</label>
-        <input
-          type="email"
-          required
-          value={email}
-          onChange={(e) => setEmail(e.target.value)}
-          className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-neutral-900 focus:border-neutral-900 focus:outline-none"
-        />
-      </div>
+      <p className="text-xs text-neutral-600">Each demo sign-in creates a new fan. Keep this tab open through checkout.</p>
       <button
         type="submit"
         disabled={loading}

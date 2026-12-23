@@ -8,6 +8,8 @@ Fans sign in once with **Google** on AcmeFans, apply the page banner promo code 
 
 ## Instant demos and scheduled sessions
 
+When enabled, Demo Fan creates a fresh user for each sign-in. It never looks up an account by an unverified email. Keep the browser session open through checkout.
+
 Each idle **Live today** profile offers one instant slot within the next 15 minutes. The home and profile pages renew unused inventory. A database transaction reserves the slot for one fan and blocks a second instant checkout for that celebrity. **Busy now** profiles still show later scheduled sessions. An owner can resume a reserved checkout in **My Sessions**.
 
 1. Apply `ACMEFREE` and choose the instant session. The app opens TapIn checkout in another tab using viewer SSO. If a popup is blocked or community setup takes longer, use **Open ticket checkout** in My Sessions.

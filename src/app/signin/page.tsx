@@ -84,7 +84,7 @@ export default async function SignInPage({
                 <span className="w-full border-t border-stone-200" />
               </div>
               <span className="relative bg-white px-3 text-xs font-medium text-neutral-400">
-                {hasGoogleOAuth ? "or local demo login" : "quick local demo login"}
+                {hasGoogleOAuth ? "or try a demo session" : "quick demo login"}
               </span>
             </div>
             <DemoSignInForm callbackUrl={safeCallback} />

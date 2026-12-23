@@ -58,28 +58,15 @@ if (demoAuthEnabled) {
       name: "Demo Fan Account",
       credentials: {
         name: { label: "Your name", type: "text", placeholder: "Alex Rivera" },
-        email: { label: "Email", type: "email", placeholder: "alex@example.com" },
       },
       async authorize(credentials) {
         await ensureDbReady();
-        const rawEmail = typeof credentials?.email === "string" ? credentials.email.trim().toLowerCase() : "";
-        const rawName = typeof credentials?.name === "string" ? credentials.name.trim() : "";
-        const email = rawEmail || "fan@acmefans.demo";
-        const name = rawName || email.split("@")[0] || "AcmeFan";
-
-        const existing = await db.select().from(users).where(eq(users.email, email)).limit(1);
-        if (existing[0]) {
-          return {
-            id: existing[0].id,
-            name: existing[0].name ?? name,
-            email: existing[0].email ?? email,
-            image: existing[0].image,
-          };
-        }
-
+        // A display name proves no ownership of an existing account. Keep the
+        // new fan for the lifetime of this browser session only.
+        const name = (typeof credentials.name === "string" && credentials.name.trim()) || "AcmeFan";
         const id = crypto.randomUUID();
-        await db.insert(users).values({ id, name, email });
-        return { id, name, email };
+        await db.insert(users).values({ id, name });
+        return { id, name };
       },
     }),
   );
