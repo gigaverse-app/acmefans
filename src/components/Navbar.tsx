@@ -2,7 +2,7 @@ import Link from "next/link";
 import { CalendarCheck2, LogOut, Sparkles, Video } from "lucide-react";
 
 import { canUseStudio } from "@/lib/studio-access";
-import { auth, signOut } from "@/lib/auth";
+import { auth, hasGoogleOAuth, signOut } from "@/lib/auth";
 
 export async function Navbar() {
   const session = await auth();
@@ -82,7 +82,7 @@ export async function Navbar() {
               href="/signin"
               className="inline-flex items-center gap-2 rounded-full bg-neutral-950 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-neutral-800"
             >
-              Sign in with Google
+              {hasGoogleOAuth ? "Sign in with Google" : "Sign in"}
             </Link>
           )}
         </div>

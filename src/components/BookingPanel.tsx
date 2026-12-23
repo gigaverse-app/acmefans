@@ -373,7 +373,7 @@ export function BookingPanel({
           "Opening ticket checkout..."
         ) : !isSignedIn ? (
           <>
-            Sign in with Google to book
+            Sign in to book
             <ArrowRight className="h-4 w-4" />
           </>
         ) : finalPriceCents === 0 ? (

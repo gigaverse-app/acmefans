@@ -66,7 +66,7 @@ export default async function SignInPage({
               Continue with Google
             </button>
           </form>
-        ) : (
+        ) : demoAuthEnabled ? null : (
           <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-xs text-neutral-600">
             <p className="font-semibold text-neutral-900">Google OAuth is ready to connect</p>
             <p className="mt-1">
@@ -93,7 +93,7 @@ export default async function SignInPage({
 
         <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-neutral-500">
           <ShieldCheck className="h-3.5 w-3.5" />
-          Your account persists across sessions — no separate video login ever needed.
+          Your ticket and video room use the same sign-in.
         </p>
       </div>
     </div>

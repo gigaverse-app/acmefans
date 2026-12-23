@@ -56,7 +56,7 @@ export default async function HomePage() {
         </h1>
         <p className="mt-4 text-base text-neutral-600 sm:text-lg leading-relaxed">
           Book a private 15- or 20-minute video session with Grammy-nominated artists, champions, chefs,
-          and creators. Sign in once with Google — your ticket and live room open automatically.
+          and creators. Claim your ticket, then return to this tab to join your private room. Instant demos use a prerecorded host.
         </p>
 
         <div className="mt-6 flex flex-wrap gap-5 text-xs font-medium text-neutral-600">

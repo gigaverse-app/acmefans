@@ -6,6 +6,7 @@ import { redirect } from "next/navigation";
 import { SessionActions } from "@/components/SessionActions";
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities, sessionSlots, ticketSessions } from "@/db/schema";
+import { isInstant } from "@/lib/offers";
 import { auth } from "@/lib/auth";
 import { formatSlotTime, formatUsd } from "@/lib/format";
 
@@ -44,7 +45,7 @@ export default async function BookingsPage({
         <div>
           <h1 className="text-3xl font-semibold tracking-tight text-neutral-950">My 1:1 Sessions</h1>
           <p className="mt-1.5 text-sm text-neutral-600">
-            Jump straight into your private live video room when it&apos;s time — no extra sign-in required.
+            Keep this tab open. After checkout, instant sessions open here as soon as your host is ready.
           </p>
         </div>
         <Link
@@ -122,7 +123,7 @@ export default async function BookingsPage({
                     <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-neutral-500">
                       <span className="inline-flex items-center gap-1">
                         <Calendar className="h-3.5 w-3.5" />
-                        {time.fullLabel}
+                        {isInstant(slot.id) ? "Instant session · prerecorded host" : time.fullLabel}
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3.5 w-3.5" />
