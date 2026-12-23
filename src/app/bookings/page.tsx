@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export default async function BookingsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string; watch?: string }>;
+  searchParams: Promise<{ error?: string }>;
 }) {
   await ensureDbReady();
   const session = await auth();
@@ -23,7 +23,7 @@ export default async function BookingsPage({
     redirect("/signin?callbackUrl=/bookings");
   }
 
-  const { error, watch } = await searchParams;
+  const { error } = await searchParams;
 
   const rows = await db
     .select({
@@ -45,7 +45,7 @@ export default async function BookingsPage({
         <div>
           <h1 className="text-3xl font-semibold tracking-tight text-neutral-950">My 1:1 Sessions</h1>
           <p className="mt-1.5 text-sm text-neutral-600">
-            Keep this tab open. After checkout, instant sessions open here as soon as your host is ready.
+            Resume checkout or enter your room when the host is ready.
           </p>
         </div>
         <Link
@@ -142,7 +142,7 @@ export default async function BookingsPage({
                   </div>
                 </div>
 
-                <SessionActions bookingId={booking.id} phase={phase} watch={watch === booking.id} />
+                <SessionActions bookingId={booking.id} phase={phase} />
               </div>
             );
           })}

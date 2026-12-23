@@ -128,7 +128,7 @@ export default async function TalentDetailPage({
                 <span className="text-xs font-bold text-neutral-400">03</span>
                 <p className="mt-1 text-sm font-semibold text-neutral-900">Join the live room</p>
                 <p className="mt-1 text-xs text-neutral-600">
-                  Return to My Sessions after checkout. Instant demos start with a prerecorded host.
+                  For an instant demo, select Join Live after checkout. Your host is prerecorded.
                 </p>
               </div>
             </div>

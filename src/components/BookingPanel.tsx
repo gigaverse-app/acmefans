@@ -91,7 +91,7 @@ export function BookingPanel({
       };
     }
 
-    return { kind: "ready" as const, checkoutUrl: data.checkoutUrl, bookingId: data.bookingId };
+    return { kind: "ready" as const, checkoutUrl: data.checkoutUrl };
   }, []);
 
   const {
@@ -111,7 +111,7 @@ export function BookingPanel({
         startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
       } else if (result.kind === "ready") {
         clearWaiting();
-        router.push("/bookings?watch=" + result.bookingId);
+        window.location.assign(result.checkoutUrl);
       } else if (result.kind === "unauthorized") {
         clearWaiting();
         router.push(`/signin?callbackUrl=${encodeURIComponent(`/talent/${celebritySlug}`)}`);
@@ -155,16 +155,8 @@ export function BookingPanel({
       idempotencyKey: createClientIdempotencyKey(),
     };
 
-    // Reserve the checkout tab during the user gesture. The original tab
-    // follows the verified booking, even if the checkout site never redirects.
-    const tab = window.open("about:blank", "_blank");
-    if (tab) {
-      tab.opener = null;
-      tab.document.body.textContent = "Opening ticket checkout…";
-    }
     try {
       const result = await submitBookingRequest(payload);
-      if (result.kind !== "ready") tab?.close();
       if (result.kind === "pending") {
         startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
         setSubmitting(false);
@@ -184,10 +176,9 @@ export function BookingPanel({
       }
 
       clearWaiting();
-      if (tab && !tab.closed) tab.location.replace(result.checkoutUrl);
-      router.push("/bookings?watch=" + result.bookingId);
+      // Checkout offers Join Live. A second tab joining as the same fan would evict it.
+      window.location.assign(result.checkoutUrl);
     } catch {
-      tab?.close();
       setBookingError("Network error while creating your booking.");
       setSubmitting(false);
     }

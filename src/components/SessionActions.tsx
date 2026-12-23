@@ -4,19 +4,14 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import type { TicketSession } from "@/db/schema";
 
-export function SessionActions({ bookingId, phase, watch }: {
-  bookingId: string; phase: TicketSession["phase"]; watch: boolean;
+export function SessionActions({ bookingId, phase }: {
+  bookingId: string; phase: TicketSession["phase"];
 }) {
   const router = useRouter();
-  const [watching, setWatching] = useState(watch);
   const [retry, setRetry] = useState(false);
   const path = `/api/bookings/${bookingId}`;
   useEffect(() => {
-    if (watching && phase === "live") {
-      window.location.replace(path + "/join");
-      return;
-    }
-    if (!["starting", "queued", "ending"].includes(phase) && !(watching && phase === "pending")) return;
+    if (!["starting", "queued", "ending"].includes(phase)) return;
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout>;
     async function check() {
@@ -27,7 +22,6 @@ export function SessionActions({ bookingId, phase, watch }: {
         const data = await response.json();
         if (cancelled) return;
         setRetry(false);
-        if (data.phase === "live" && watching) return window.location.replace(path + "/join");
         if (data.phase !== phase) router.refresh();
       } catch {
         if (!cancelled) setRetry(true);
@@ -36,7 +30,7 @@ export function SessionActions({ bookingId, phase, watch }: {
     }
     void check();
     return () => { cancelled = true; clearTimeout(timer); };
-  }, [watching, phase, path, router]);
+  }, [phase, path, router]);
 
   const button = "rounded-full bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white hover:bg-neutral-800";
   if (phase === "live" || phase === "scheduled") {
@@ -46,12 +40,11 @@ export function SessionActions({ bookingId, phase, watch }: {
   return (
     <div className="flex max-w-xs flex-col items-start gap-2 text-sm text-neutral-600">
       {phase === "pending" && (
-        <a className={button} href={path + "/join?mode=checkout"} target="_blank" rel="noopener noreferrer"
-          onClick={() => setWatching(true)}>Open ticket checkout</a>
+        <a className={button} href={path + "/join?mode=checkout"}>Open ticket checkout</a>
       )}
       <span role="status">
         {retry ? "Reconnecting…" : phase === "pending" ?
-          "Finish checkout in the new tab and return here." :
+          "Finish checkout to confirm your ticket." :
           phase === "ending" ? "Closing room…" : "Starting your prerecorded host…"}
       </span>
     </div>

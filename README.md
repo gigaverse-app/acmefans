@@ -12,10 +12,10 @@ When enabled, Demo Fan creates a fresh user for each sign-in. It never looks up 
 
 Each idle **Live today** profile offers one instant slot within the next 15 minutes. The home and profile pages renew unused inventory. A database transaction reserves the slot for one fan and blocks a second instant checkout for that celebrity. **Busy now** profiles still show later scheduled sessions. An owner can resume a reserved checkout in **My Sessions**.
 
-1. Apply `ACMEFREE` and choose the instant session. The app opens TapIn checkout in another tab using viewer SSO. If a popup is blocked or community setup takes longer, use **Open ticket checkout** in My Sessions.
-2. Claim the real zero-price ticket and return to the AcmeFans tab. A sign-in link leaves checkout pending. Only a signed fulfillment for that community, scheduled event, ticket definition and AcmeFans user confirms it.
+1. Apply `ACMEFREE` and choose the instant session. The app opens TapIn checkout in the same tab using viewer SSO. To resume an interrupted checkout, use **Open ticket checkout** in My Sessions.
+2. Claim the zero-price ticket. A sign-in link leaves checkout pending. Only a signed fulfillment for that community, scheduled event, ticket definition and AcmeFans user confirms it.
 3. Instant sessions send the same AcmeFans user ID and display name at checkout and entry. They omit email so a matching personal account cannot replace the partner identity needed for the webhook. Scheduled sessions keep the verified-email flow.
-4. AcmeFans starts the prerecorded demo immediately after fulfillment. The original tab waits for the worker to publish media and opens the room through viewer SSO. The advertised slot time does not delay playback.
+4. AcmeFans starts the prerecorded host immediately after fulfillment. Select **Join Live** on the event. My Sessions also provides an explicit **Enter Live Room** link once the worker is ready. Never auto-join from a second tab, since a second connection with the same identity displaces the first one.
 5. Later scheduled sessions keep their scheduled host. Studio access requires a Google-verified email listed in `ACME_STUDIO_EMAILS` (comma-separated, disabled by default).
 
 ## Server configuration

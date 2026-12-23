@@ -29,7 +29,7 @@ export function DemoSignInForm({ callbackUrl }: { callbackUrl: string }) {
           className="w-full rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-sm text-neutral-900 focus:border-neutral-900 focus:outline-none"
         />
       </div>
-      <p className="text-xs text-neutral-600">Each demo sign-in creates a new fan. Keep this tab open through checkout.</p>
+      <p className="text-xs text-neutral-600">Each demo sign-in creates a new fan. Stay signed in to keep your bookings.</p>
       <button
         type="submit"
         disabled={loading}
