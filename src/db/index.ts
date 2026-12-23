@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createClient } from "@libsql/client";
 import { drizzle } from "drizzle-orm/libsql";
-import { count } from "drizzle-orm";
+import { count, eq } from "drizzle-orm";
 
 import * as schema from "./schema";
 import { buildUpcomingSlots, communityHandleFor, PROMO_COUPON_CODE, SEED_CELEBRITIES } from "./seed-data";
@@ -157,6 +157,38 @@ async function bootstrapDatabase(): Promise<void> {
 
       for (const slot of buildUpcomingSlots(celeb)) {
         await db.insert(schema.sessionSlots).values(slot).onConflictDoNothing();
+      }
+    }
+  } else {
+    // Keep seeded community handles in sync with TAPIN_COMMUNITY_PREFIX when switching universes/environments.
+    for (const celeb of SEED_CELEBRITIES) {
+      const expectedHandle = communityHandleFor(celeb.handleSuffix);
+      const [existing] = await db
+        .select({ handle: schema.celebrities.tapinCommunityHandle })
+        .from(schema.celebrities)
+        .where(eq(schema.celebrities.id, celeb.id))
+        .limit(1);
+
+      if (existing && existing.handle !== expectedHandle) {
+        await db
+          .update(schema.celebrities)
+          .set({ tapinCommunityHandle: expectedHandle })
+          .where(eq(schema.celebrities.id, celeb.id));
+        await db
+          .update(schema.sessionSlots)
+          .set({
+            tapinScheduledEventId: null,
+            tapinPaidTicketId: null,
+            tapinFreeTicketId: null,
+          })
+          .where(eq(schema.sessionSlots.celebrityId, celeb.id));
+        await db
+          .update(schema.bookings)
+          .set({
+            tapinScheduledEventId: null,
+            tapinTicketId: null,
+          })
+          .where(eq(schema.bookings.celebrityId, celeb.id));
       }
     }
   }
