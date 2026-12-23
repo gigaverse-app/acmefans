@@ -5,9 +5,8 @@ import { z } from "zod";
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities, coupons, sessionSlots, ticketSessions } from "@/db/schema";
 import { auth } from "@/lib/auth";
-import { tapInUserFromSession } from "@/lib/auth-verified-email";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
-import { communityIdle, isInstant } from "@/lib/offers";
+import { bookingViewer, communityIdle, isInstant } from "@/lib/offers";
 import { deterministicId } from "@/lib/idempotency";
 import {
   createSignInLink,
@@ -91,7 +90,7 @@ export async function POST(request: NextRequest) {
   const checkout = async (scheduledEventId: string, ticketId: string, status: number) => {
     const link = await createSignInLink({
       communityHandle: handle,
-      user: tapInUserFromSession(session.user),
+      user: bookingViewer(session.user, slot.id),
       role: "viewer",
       scheduledEventId,
       ticketId,

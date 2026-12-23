@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { Webhook } from "svix";
 
 const secret = "whsec_" + Buffer.from("test-only-secret").toString("base64");
-const user = { id: "buyer", name: "A Fan" };
+const user = { id: "buyer", name: "A Fan", email: "fan@example.invalid", emailIsVerified: true };
 Object.assign(process.env, {
   TURSO_DATABASE_URL: "file::memory:?cache=shared",
   TAPIN_API_KEY: "test", TAPIN_API_URL: "https://test.invalid",
@@ -78,7 +78,7 @@ mock.module("@vercel/sandbox", () => ({ APIError: class extends Error {}, Sandbo
   }),
   get: async ({ name }: { name: string }) => ({ status: "running", stop: async () => { if (failStop) throw Error("busy"); stopped.push(name); } }),
 } }));
-const { availableSlots, isInstant } = await import("@/lib/offers");
+const { availableSlots, bookingViewer, isInstant } = await import("@/lib/offers");
 const { POST: webhook } = await import("@/app/api/webhooks/tapin/route");
 const { POST: callback } = await import("@/app/api/broadcast/[bookingId]/callback/route");
 const { GET: enter } = await import("@/app/api/bookings/[bookingId]/join/route");
@@ -100,18 +100,26 @@ function deliver(fields = {}, tamper = false, time = new Date()) {
   }));
 }
 
+test("scheduled viewers still use the verified Google email", () => {
+  expect(bookingViewer(user, "scheduled")).toMatchObject({ email: user.email, emailVerified: true });
+});
+
 test("concurrent refreshes offer one near-term session per live profile and rotate stale inventory", async () => {
   const now = Date.now();
   const live = await db.select().from(celebrities).where(eq(celebrities.isLiveNow, true));
   expect(live.length).toBeGreaterThan(0);
   const [a, b] = await Promise.all([availableSlots(undefined, now), availableSlots(undefined, now)]);
   const refreshed = await availableSlots(undefined, now + 11 * 60_000);
+  const restored = await availableSlots(undefined, now);
   for (const celeb of live) {
     const slots = a.filter(s => s.celebrityId === celeb.id && Date.parse(s.startsAt) <= now + 900_000);
     expect(slots).toHaveLength(1);
     expect(Date.parse(slots[0].startsAt)).toBeGreaterThan(now);
     expect(b.some(s => s.id === slots[0].id)).toBe(true);
     expect(refreshed.some(s => s.id === slots[0].id)).toBe(false);
+    const next = restored.filter(s => s.celebrityId === celeb.id && isInstant(s.id));
+    expect(next).toHaveLength(1);
+    expect(Date.parse(next[0].startsAt)).toBeLessThanOrEqual(now + 900_000);
   }
 });
 
@@ -137,6 +145,10 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
     body: JSON.stringify({ status, scheduledEventId: event, roomId }),
   }), context);
   expect(links[0]).toMatchObject({ role: "viewer", scheduledEventId: event, ticketId: ticket });
+  // An email that already belongs to a native account must not switch the buyer
+  // away from the partner identity required by the fulfillment webhook.
+  expect(links[0]).toHaveProperty("user.id", user.id);
+  expect(links[0]).not.toHaveProperty("user.email");
   expect((await book(request(slot.id))).status).toBe(200);
   expect((await book(request(slot.id, "competitor"))).status).toBe(409);
   const busy = async () => (await availableSlots(talent.id)).some(s => isInstant(s.id));
@@ -190,6 +202,10 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   activeEvent = event;
   expect((await join()).headers.get("location")).toContain("checkout.invalid");
   expect(links.at(-1)).toMatchObject({ role: "viewer" });
+  for (const link of links) {
+    expect(link).toHaveProperty("user.id", user.id);
+    expect(link).not.toHaveProperty("user.email");
+  }
   expect((await report("ended", env.CALLBACK_TOKEN)).status).toBe(204);
   expect((await report("ended", env.CALLBACK_TOKEN)).status).toBe(204);
   expect((await report("ready", env.CALLBACK_TOKEN)).status).toBe(403);

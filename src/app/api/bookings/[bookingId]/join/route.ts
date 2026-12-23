@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensureDbReady } from "@/db";
 import { auth } from "@/lib/auth";
-import { tapInUserFromSession } from "@/lib/auth-verified-email";
+import { bookingViewer } from "@/lib/offers";
 import { getSession } from "@/lib/broadcast";
 import { createSignInLink, eventIsLive } from "@/lib/tapin";
 
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ boo
 
     const link = await createSignInLink({
       communityHandle: ticket.communityHandle,
-      user: tapInUserFromSession(session.user),
+      user: bookingViewer(session.user, booking.slotId),
       role: "viewer",
       ...(checkout ? { scheduledEventId: ticket.eventId, ticketId: booking.tapinTicketId } : {}),
     });
