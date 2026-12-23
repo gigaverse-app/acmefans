@@ -1,0 +1,767 @@
+{
+  "name": "TapIn recording to OpusClip",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Set up\n1. Click **Execute workflow** on **Run by hand** to create the `opusclip_submissions` table. If you already have this table, add a String column named `projectTitle` before publishing.\n2. In **Create OpusClip project**, create a **Bearer Auth** credential with your OpusClip API key.\n3. If you are not Honey_Badger, change `COMMUNITY_HANDLE` in **Verify and route**.\n4. Register the production URL of **Recording webhook** with TapIn.\n5. In **Compute signature**, create a **Crypto** credential with TapIn's signing secret. The README has the exact text.\n6. Publish the workflow and send a test event.\n\nKeys belong only in those two credentials, never in a node, a variable or this file.",
+        "width": 620,
+        "height": 370,
+        "color": 4
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000001",
+      "name": "Setup",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -360
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## `status` in opusclip_submissions\n| status | Does OpusClip have a project? |\n| --- | --- |\n| `submitted` | Yes. See `projectId` |\n| `not_sent` | No. Fix the cause in `detail` |\n| `needs_review` | **Maybe.** Look in OpusClip first |\n| `submitting` for over 2 minutes | **Maybe.** n8n stopped during the request |\n| *(blank)* | No. n8n stopped before the request |\n\nTo send an event again, clear its `status` and execute **Run by hand**.",
+        "width": 700,
+        "height": 330
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000002",
+      "name": "Outcomes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        600,
+        -360
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "7a91c0de-0000-4000-8000-000000000003",
+      "name": "Run by hand",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        480,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "table",
+        "operation": "create",
+        "tableName": "opusclip_submissions",
+        "columns": {
+          "column": [
+            {
+              "name": "envelopeId",
+              "type": "string"
+            },
+            {
+              "name": "eventId",
+              "type": "string"
+            },
+            {
+              "name": "videoUrl",
+              "type": "string"
+            },
+            {
+              "name": "projectTitle",
+              "type": "string"
+            },
+            {
+              "name": "status",
+              "type": "string"
+            },
+            {
+              "name": "claimToken",
+              "type": "string"
+            },
+            {
+              "name": "projectId",
+              "type": "string"
+            },
+            {
+              "name": "detail",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "createIfNotExists": true
+        }
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000004",
+      "name": "Create submissions table",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        720,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tapin-recording-ready",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000005",
+      "name": "Recording webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        260
+      ],
+      "webhookId": "5b0f6f0e-6f0a-4c55-9b53-0f3f1f6f7c11"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Svix signs `id.timestamp.body` over the bytes it sent, so rebuild that text from the raw body, not from parsed JSON.\n// Nothing here is trusted yet.\nconst { headers } = $input.first().json;\nconst header = (name) => headers[`svix-${name}`] ?? headers[`webhook-${name}`] ?? '';\nconst body = (await this.helpers.getBinaryDataBuffer(0, 'data')).toString('utf8');\n\nreturn [{\n  json: {\n    body,\n    timestamp: header('timestamp'),\n    signatures: header('signature'),\n    signedContent: `${header('id')}.${header('timestamp')}.${body}`,\n  },\n}];"
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000006",
+      "name": "Read request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        240,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "action": "hmac",
+        "type": "SHA256",
+        "value": "={{ $json.signedContent }}",
+        "dataPropertyName": "expected",
+        "encoding": "base64"
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000007",
+      "name": "Compute signature",
+      "type": "n8n-nodes-base.crypto",
+      "typeVersion": 2,
+      "position": [
+        480,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The only place a request becomes trusted. `expected` comes from the Crypto node before this one.\nconst COMMUNITY_HANDLE = 'Honey_Badger';\nconst EVENT_TYPE = 'recording.landscape_ready';\nconst TOLERANCE_SECONDS = 5 * 60;\n\nconst answer = (httpStatus, outcome, reason, work = {}) => [{ json: { httpStatus, outcome, reason, ...work } }];\n\n// Compares every character, so the time taken does not show how much of a guess was right.\nfunction sameText(a, b) {\n  let difference = a.length ^ b.length;\n  for (let i = 0; i < b.length; i++) difference |= a.charCodeAt(i) ^ b.charCodeAt(i);\n  return difference === 0;\n}\n\nconst { body, timestamp, signatures, expected } = $input.first().json;\nconst age = Math.abs(Date.now() / 1000 - Number(timestamp));\nif (!/^\\d+$/.test(timestamp) || age > TOLERANCE_SECONDS) return answer(401, 'refused', 'missing or stale timestamp');\nif (!expected || !signatures.split(' ').some((signature) => sameText(signature, `v1,${expected}`))) {\n  return answer(401, 'refused', 'invalid signature');\n}\n\nconst event = JSON.parse(body);\nif (event.type !== EVENT_TYPE) return answer(200, 'ignored', `event type ${event.type}`);\nif (event.schemaVersion !== 1 || !event.id) return answer(422, 'refused', 'not a version 1 event with an id');\nif (event.data?.testMode) return answer(200, 'ignored', 'test delivery');\nif (event.data.communityHandle.toLowerCase() !== COMMUNITY_HANDLE.toLowerCase()) {\n  return answer(200, 'ignored', 'another community');\n}\n\n// Clips are made only from a finished export: the landscape video and its transcript.\nconst { landscape, transcript } = event.data.assets;\nconst isReady = (asset, url) => asset?.status === 'ready' && Boolean(url?.startsWith('https://'));\nif (!isReady(landscape, landscape?.url)) return answer(200, 'ignored', 'landscape recording not ready');\nif (!isReady(transcript, transcript?.vttUrl)) return answer(200, 'ignored', 'transcript not ready');\n\n// Naming belongs to this subscriber. Retries use the saved value, never the delivery clock.\nconst { publishing, title, roomTitle, community, communityHandle, startedAt } = event.data;\nconst clean = (value) => typeof value === 'string' ? value.trim().replace(/\\s+/g, ' ') : '';\nconst name = clean(community?.name) || communityHandle;\nconst editorial = clean(publishing?.title) || clean(title) || clean(roomTitle);\nconst start = new Date(startedAt);\nconst stamp = startedAt && Number.isFinite(start.getTime())\n  ? start.toLocaleString('en-GB', {\n      day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit',\n      hourCycle: 'h23', timeZone: 'UTC',\n    }).replace(',', '') + ' UTC'\n  : '';\nconst parts = editorial && editorial.toLowerCase() !== name.toLowerCase()\n  ? [editorial, stamp, name]\n  : [name, stamp];\nreturn answer(200, 'accepted', '', {\n  envelopeId: event.id,\n  eventId: event.data.eventId,\n  videoUrl: landscape.url,\n  projectTitle: parts.filter(Boolean).join(' · '),\n});"
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000008",
+      "name": "Verify and route",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        720,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "c8",
+              "leftValue": "={{ $json.outcome === 'accepted' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000009",
+      "name": "Accepted?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        960,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "upsert",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "opusclip_submissions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "envelopeId",
+              "condition": "eq",
+              "keyValue": "={{ $json.envelopeId }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "envelopeId": "={{ $json.envelopeId }}",
+            "eventId": "={{ $json.eventId }}",
+            "videoUrl": "={{ $json.videoUrl }}",
+            "projectTitle": "={{ $json.projectTitle }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "envelopeId",
+              "displayName": "envelopeId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "eventId",
+              "displayName": "eventId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "videoUrl",
+              "displayName": "videoUrl",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "projectTitle",
+              "displayName": "projectTitle",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000010",
+      "name": "Save event",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1200,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ outcome: $json.status ? 'duplicate' : 'accepted', id: $json.envelopeId }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000011",
+      "name": "Answer: saved",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1440,
+        180
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ outcome: $json.outcome, reason: $json.reason }) }}",
+        "options": {
+          "responseCode": "={{ $json.httpStatus }}"
+        }
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000012",
+      "name": "Answer: nothing to do",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.4,
+      "position": [
+        1200,
+        340
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "opusclip_submissions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "status",
+              "condition": "isEmpty"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000013",
+      "name": "Find blank status",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        960,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "opusclip_submissions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "envelopeId",
+              "condition": "eq",
+              "keyValue": "={{ $json.envelopeId }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "isEmpty"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "submitting",
+            "claimToken": "={{ $execution.id }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "claimToken",
+              "displayName": "claimToken",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000014",
+      "name": "Claim",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1680,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "get",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "opusclip_submissions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "envelopeId",
+              "condition": "eq",
+              "keyValue": "={{ $json.envelopeId }}"
+            }
+          ]
+        },
+        "returnAll": true
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000015",
+      "name": "Read claims",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        1920,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Claim is one conditional UPDATE, so one run wins each row. On a Postgres-backed n8n, simultaneous copies\n// of an event can still save two rows. Each run claims before it reads here, so at least one sees the other.\nconst rows = $input.all().map((item) => item.json);\nconst isMine = (row) => row.claimToken === $execution.id;\nconst contested = new Set(rows.filter((row) => row.status && !isMine(row)).map((row) => row.envelopeId));\n\nconst sole = new Map();\nfor (const row of rows) {\n  if (isMine(row) && !contested.has(row.envelopeId)) sole.set(row.envelopeId, row);\n}\nreturn [...sole.values()].map((json) => ({ json }));"
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000016",
+      "name": "Keep sole claim",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2160,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.opus.pro/api/clip-projects",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ videoUrl: $json.videoUrl, uploadedVideoAttr: $json.projectTitle ? { title: $json.projectTitle } : undefined }) }}",
+        "options": {
+          "redirect": {
+            "redirect": {
+              "followRedirects": false
+            }
+          },
+          "response": {
+            "response": {
+              "fullResponse": true,
+              "neverError": true,
+              "responseFormat": "text",
+              "outputPropertyName": "data"
+            }
+          },
+          "timeout": 60000
+        }
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000017",
+      "name": "Create OpusClip project",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2400,
+        260
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// OpusClip documents no idempotency key, so separate \"certainly no project\" from \"maybe a project\".\nconst NEVER_CONNECTED = ['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'];\n\nfunction projectIdIn(text) {\n  try {\n    return JSON.parse(text).projectId;\n  } catch {\n    return undefined;\n  }\n}\n\nfunction classify({ statusCode, data, error }) {\n  if (error) {\n    const text = JSON.stringify(error);\n    const code = NEVER_CONNECTED.find((name) => text.includes(name));\n    if (code) return { status: 'not_sent', detail: `could not reach OpusClip (${code})` };\n    return { status: 'needs_review', detail: 'no answer from OpusClip' };\n  }\n  const projectId = statusCode >= 200 && statusCode < 300 && projectIdIn(data);\n  if (projectId) return { status: 'submitted', projectId, detail: '' };\n\n  // 408 and 409 can follow a request that OpusClip accepted.\n  const refused = statusCode >= 400 && statusCode < 500 && ![408, 409].includes(statusCode);\n  return {\n    status: refused ? 'not_sent' : 'needs_review',\n    detail: `HTTP ${statusCode} ${data ?? ''}`.trim().slice(0, 500),\n  };\n}\n\nconst claims = $('Keep sole claim').all();\nreturn $input.all().map((item, index) => {\n  const { envelopeId, claimToken } = claims[index].json;\n  return { json: { envelopeId, claimToken, projectId: '', ...classify(item.json) } };\n});"
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000018",
+      "name": "Classify answer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2640,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "row",
+        "operation": "update",
+        "dataTableId": {
+          "__rl": true,
+          "mode": "name",
+          "value": "opusclip_submissions"
+        },
+        "matchType": "allConditions",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "envelopeId",
+              "condition": "eq",
+              "keyValue": "={{ $json.envelopeId }}"
+            },
+            {
+              "keyName": "claimToken",
+              "condition": "eq",
+              "keyValue": "={{ $json.claimToken }}"
+            }
+          ]
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "status": "={{ $json.status }}",
+            "projectId": "={{ $json.projectId }}",
+            "detail": "={{ $json.detail }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "status",
+              "displayName": "status",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "projectId",
+              "displayName": "projectId",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "detail",
+              "displayName": "detail",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000019",
+      "name": "Save outcome",
+      "type": "n8n-nodes-base.dataTable",
+      "typeVersion": 1.1,
+      "position": [
+        2880,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// The outcome is already saved. Failing the run puts it in the Executions list and starts your error workflow.\nconst problems = $input.all().map((item) => item.json).filter((row) => row.status !== 'submitted');\nif (problems.length > 0) {\n  throw new Error(problems.map((row) => `${row.envelopeId} ${row.status}: ${row.detail}`).join('\\n'));\n}\nreturn $input.all();"
+      },
+      "id": "7a91c0de-0000-4000-8000-000000000020",
+      "name": "Fail visibly",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3120,
+        260
+      ]
+    }
+  ],
+  "connections": {
+    "Run by hand": {
+      "main": [
+        [
+          {
+            "node": "Create submissions table",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create submissions table": {
+      "main": [
+        [
+          {
+            "node": "Find blank status",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find blank status": {
+      "main": [
+        [
+          {
+            "node": "Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Recording webhook": {
+      "main": [
+        [
+          {
+            "node": "Read request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read request": {
+      "main": [
+        [
+          {
+            "node": "Compute signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compute signature": {
+      "main": [
+        [
+          {
+            "node": "Verify and route",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and route": {
+      "main": [
+        [
+          {
+            "node": "Accepted?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Accepted?": {
+      "main": [
+        [
+          {
+            "node": "Save event",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Answer: nothing to do",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save event": {
+      "main": [
+        [
+          {
+            "node": "Answer: saved",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Answer: saved": {
+      "main": [
+        [
+          {
+            "node": "Claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Claim": {
+      "main": [
+        [
+          {
+            "node": "Read claims",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Read claims": {
+      "main": [
+        [
+          {
+            "node": "Keep sole claim",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Keep sole claim": {
+      "main": [
+        [
+          {
+            "node": "Create OpusClip project",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create OpusClip project": {
+      "main": [
+        [
+          {
+            "node": "Classify answer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify answer": {
+      "main": [
+        [
+          {
+            "node": "Save outcome",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save outcome": {
+      "main": [
+        [
+          {
+            "node": "Fail visibly",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {}
+}
