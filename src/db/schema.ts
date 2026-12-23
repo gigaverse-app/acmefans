@@ -144,7 +144,7 @@ export const bookings = sqliteTable("bookings", {
   discountCents: integer("discount_cents").notNull().default(0),
   finalPriceCents: integer("final_price_cents").notNull(),
   couponCode: text("coupon_code"),
-  status: text("status").notNull().default("pending_checkout"), // pending_checkout | confirmed | live | completed
+  status: text("status").notNull().default("pending_checkout"), // pending_checkout | ticket_issued | confirmed | live | completed
   tapinScheduledEventId: text("tapin_scheduled_event_id"),
   tapinTicketId: text("tapin_ticket_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })

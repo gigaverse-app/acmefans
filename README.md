@@ -8,21 +8,21 @@ Fans sign in once with **Google** on AcmeFans, apply the page banner promo code 
 
 ## Instant demos and scheduled sessions
 
-When enabled, Demo Fan creates a fresh user for each sign-in. It never looks up an account by an unverified email. Keep the browser session open through checkout.
+Google is the only fan sign-in provider. The app rejects unverified Google addresses and older demo sessions.
 
 Each idle **Live today** profile offers one instant slot within the next 15 minutes. The home and profile pages renew unused inventory. A database transaction reserves the slot for one fan and blocks a second instant checkout for that celebrity. **Busy now** profiles still show later scheduled sessions. An owner can resume a reserved checkout in **My Sessions**.
 
 1. Apply `ACMEFREE` and choose the instant session. The app opens TapIn checkout in the same tab using viewer SSO. To resume an interrupted checkout, use **Open ticket checkout** in My Sessions.
 2. Claim the zero-price ticket. A sign-in link leaves checkout pending. Only a signed fulfillment for that community, scheduled event, ticket definition and AcmeFans user confirms it.
-3. Instant sessions send the same AcmeFans user ID and display name at checkout and entry. They omit email so a matching personal account cannot replace the partner identity needed for the webhook. Scheduled sessions keep the verified-email flow.
+3. Checkout, resume and entry send the same AcmeFans user ID, username and Google-verified email. TapIn may ask an existing personal account owner for an email code.
 4. AcmeFans starts the prerecorded host immediately after fulfillment. Select **Join Live** on the event. My Sessions also provides an explicit **Enter Live Room** link once the worker is ready. Never auto-join from a second tab, since a second connection with the same identity displaces the first one.
 5. Later scheduled sessions keep their scheduled host. Studio access requires a Google-verified email listed in `ACME_STUDIO_EMAILS` (comma-separated, disabled by default).
 
 ### AcmeFans usernames
 
-AcmeFans stores a unique username for each fan. Demo accounts use the chosen display name, so two fans named Alex Rivera get `@alex_rivera` and `@alex_rivera2`. Google accounts use the first name only. Talent names such as `@chef_kenji_sato` are reserved.
+AcmeFans generates a stable username from the first name only, adding a number on collision. Talent names such as `@chef_kenji_sato` are reserved.
 
-Checkout and reentry send the same `user.username` preference and permanent user ID. TapIn may accept the preference for a new verified account. Guest handles always include a TapIn-generated suffix, including instant sessions. Broadcast start accepts only the host ID and name, so AcmeFans sends the complete public stage name together. Existing TapIn identities keep their handles.
+A trusted partner can request a username for a new full account. Existing identities keep their account type and handle. Provision each fictional host once by redeeming a trusted host sign-in link with a verified address controlled by the operator, the preferred username and the ID returned by `talentExternalId`. Studio and broadcast then reuse that ID. The legacy demo guests stay separate.
 
 ## Server configuration
 
@@ -61,7 +61,7 @@ For the development check, point `TAPIN_API_URL` and `TAPIN_WEB_ORIGIN` at the s
 
 ### Fulfillment, admission and recovery
 
-Svix verifies the raw body and timestamp. In schema version 1, `data.ticketId` identifies the purchase. The app matches `data.ticketDefinitionId` against the checkout ticket, `data.purchaserExternalId` against the signed-in buyer and `data.communityHandle` and `data.scheduledEventId` against the reserved event. Missing buyer or definition IDs never admit a fan. Existing booking history is preserved. Legacy bookings without verified fulfillment records cannot open a room.
+Svix verifies the raw body and timestamp. Match the community, unique reserved event and ticket definition. Deduplicate on the purchase ID (`data.ticketId`). A non-null `purchaserExternalId` must match the fan. An explicit null can occur for an existing personal TapIn account. For a verified fan’s one-seat reservation it records `ticket_issued` and can start the host without claiming the fan owns the ticket. A missing field, a different buyer or an absent ticket definition cannot trigger fulfillment. TapIn enforces the actual ticket at entry.
 
 The server calls `POST /v1/communities/{handle}/scheduled-events/{eventId}/broadcast/start` with a dedicated celebrity identity. A detached worker receives a short-lived LiveKit token and a per-attempt callback bearer via command environment. It reports `ready`, `ended` or `failed` to `POST /api/broadcast/{bookingId}/callback` with the matching event ID and room SID. The server stores only the callback token hash. Room entry rechecks the exact scheduled event is `STARTED`. Viewer SSO is community scoped, so TapIn must enforce the buyer’s current ticket at room admission.
 
@@ -90,7 +90,7 @@ Open <http://localhost:3000>:
 
 1. Click **Apply ACMEFREE ($0)** in the top banner — every celebrity's price drops to **$0**.
 2. Pick a celebrity (e.g. **Elena Vance** or **Chef Kenji Sato**) and click **Book 1:1**.
-3. Sign in (Google OAuth when configured, or 1-click **Demo Fan** locally).
+3. Sign in with Google using a verified email.
 4. Click **Claim Free 1:1 Ticket ($0)** -> complete checkout -> **Enter Live Room**.
 5. With an allowlisted Google account, visit **`/studio`** to publish a new bookable 1:1 event or open a celebrity's **Host Green Room**.
 
@@ -118,7 +118,7 @@ TAPIN_API_URL=https://api.tapin.io
    - **Trusted partner** setting (required for TapIn to accept verified emails). Without the **trusted partner** setting enabled on your API key, TapIn ignores the `email` field and creates an anonymous guest account instead.
 2. **Only send verified emails:**
    - Verify the user's email address on your side before sending `user.email` to `POST /v1/communities/{handle}/sign-in-links`.
-   - AcmeFans checks Google OIDC's `email_verified === true` claim, stores the verification timestamp in the database and session, and sends `user.email` for both fans and studio hosts **only** when Google verified it. Local demo sign-in accounts and unverified addresses never send `email`.
+   - AcmeFans checks Google OIDC's `email_verified === true` claim, stores the verification timestamp in the database and session, and sends `user.email` for both fans and studio hosts **only** when Google verified it. Unverified accounts cannot sign in.
    - When your key has **trusted partner** enabled and the address is unused on TapIn, TapIn creates a full account with a verified email (no guest limits, and the user can sign in to TapIn directly later). If the address already belongs to a pre-existing TapIn account that your partner key did not create, TapIn still requires the account owner to confirm via an emailed code.
 3. **Handle slow community setup gracefully (`202 Accepted`):**
    - `POST /v1/communities` waits briefly for setup and returns `201 Created` (`setupStatus: "ready"`) when ready, `409 Conflict` if the handle or name is taken, or `202 Accepted` (`setupStatus: "pending"`, `Retry-After: 30`) when setup is still running in the background.
@@ -140,7 +140,6 @@ TAPIN_API_URL=https://api.tapin.io
    # Real Google OAuth (required to test verified-email trusted-partner sign-in)
    GOOGLE_CLIENT_ID=<your-google-oauth-client-id>
    GOOGLE_CLIENT_SECRET=<your-google-oauth-client-secret>
-   ENABLE_DEMO_AUTH=true
 
    # Local SQLite database (auto-bootstraps tables + 6 fictional celebrities + ACMEFREE)
    TURSO_DATABASE_URL=file:./data/acmefans.db
@@ -162,7 +161,7 @@ TAPIN_API_URL=https://api.tapin.io
    ```
 
 3. **Walk the complete fan + host journey on <http://localhost:3000>:**
-   - **Sign in with Google** at `/signin` so AcmeFans captures Google's `email_verified` flag (or use local Demo Fan to verify that unverified emails are withheld and TapIn falls back to a guest session).
+   - **Sign in with Google** at `/signin` so AcmeFans captures Google's `email_verified` flag.
    - **Apply `ACMEFREE`** in the top banner to drop 1:1 sessions to **$0**.
    - **Book a 1:1** on any talent page (e.g. `/talent/elena-vance`) and click **Claim Free 1:1 Ticket ($0)**.
      - If the celebrity's TapIn community is still being provisioned (`202` / `setupStatus: "pending"`), AcmeFans displays *"This celebrity's room is being set up"*, keeps your booking state across page reloads, checks again every 30 seconds, and opens My Sessions once ready.
@@ -184,7 +183,7 @@ TAPIN_API_URL=https://api.tapin.io
    - Add Authorized Redirect URI: `https://<your-domain>/api/auth/callback/google`.
 3. **Deploy to Vercel Hobby:**
    - Import `gigaverse-app/acmefans` in Vercel.
-   - Add environment variables: `AUTH_SECRET`, `AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `TAPIN_API_KEY` (and set `ENABLE_DEMO_AUTH=false` for Google-only production).
+   - Add environment variables: `AUTH_SECRET`, `AUTH_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `TURSO_DATABASE_URL`, `TURSO_AUTH_TOKEN`, `TAPIN_API_KEY`.
    - Configure the webhook, snapshot, callback origin and recovery schedule above. Check your plan’s sandbox duration and usage limits.
    - Tables and the 6 sample celebrities + `ACMEFREE` coupon bootstrap automatically on first request.
 
@@ -199,7 +198,7 @@ src/
 │   ├── seed-data.ts       # 6 fictional celebrities + ACMEFREE 100%-off promo
 │   └── index.ts           # Turso / local SQLite client + auto-bootstrap
 ├── lib/
-│   ├── auth.ts            # Auth.js v5 (Google OAuth + DrizzleAdapter + local demo login)
+│   ├── auth.ts            # Auth.js v5 (Google OAuth + DrizzleAdapter)
 │   └── tapin.ts           # Server-only TapIn Developer API client (communities, events, SSO)
 ├── app/
 │   ├── page.tsx           # Fan marketplace with category filters & promo pricing

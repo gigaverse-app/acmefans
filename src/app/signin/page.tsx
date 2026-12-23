@@ -1,8 +1,7 @@
 import { ShieldCheck, Sparkles } from "lucide-react";
 import { redirect } from "next/navigation";
 
-import { DemoSignInForm } from "@/components/DemoSignInForm";
-import { auth, demoAuthEnabled, hasGoogleOAuth, signIn } from "@/lib/auth";
+import { auth, hasGoogleOAuth, signIn } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -66,7 +65,7 @@ export default async function SignInPage({
               Continue with Google
             </button>
           </form>
-        ) : demoAuthEnabled ? null : (
+        ) : (
           <div className="rounded-2xl border border-stone-200 bg-stone-50 p-4 text-xs text-neutral-600">
             <p className="font-semibold text-neutral-900">Google OAuth is ready to connect</p>
             <p className="mt-1">
@@ -74,20 +73,6 @@ export default async function SignInPage({
               <code className="rounded bg-white px-1 py-0.5 font-mono">GOOGLE_CLIENT_SECRET</code> in{" "}
               <code className="rounded bg-white px-1 py-0.5 font-mono">.env</code> to enable Google Sign-In.
             </p>
-          </div>
-        )}
-
-        {demoAuthEnabled && (
-          <div className="mt-6">
-            <div className="relative my-5 flex items-center justify-center">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t border-stone-200" />
-              </div>
-              <span className="relative bg-white px-3 text-xs font-medium text-neutral-400">
-                {hasGoogleOAuth ? "or try a demo session" : "quick demo login"}
-              </span>
-            </div>
-            <DemoSignInForm callbackUrl={safeCallback} />
           </div>
         )}
 

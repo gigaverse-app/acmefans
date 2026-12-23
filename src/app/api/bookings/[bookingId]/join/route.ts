@@ -1,14 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { ensureDbReady } from "@/db";
 import { auth } from "@/lib/auth";
-import { bookingViewer } from "@/lib/offers";
+import { tapInUserFromSession } from "@/lib/auth-verified-email";
 import { getSession } from "@/lib/broadcast";
 import { createSignInLink, eventIsLive } from "@/lib/tapin";
 
 export async function GET(request: NextRequest, context: { params: Promise<{ bookingId: string }> }) {
   await ensureDbReady();
   const session = await auth();
-  if (!session?.user?.id) {
+  if (!session?.user?.id || !session.user.emailIsVerified || !session.user.email) {
     const signInUrl = new URL("/signin", request.url);
     signInUrl.searchParams.set("callbackUrl", request.nextUrl.pathname + request.nextUrl.search);
     return NextResponse.redirect(signInUrl, 303);
@@ -36,7 +36,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ boo
 
     const link = await createSignInLink({
       communityHandle: ticket.communityHandle,
-      user: bookingViewer(session.user, booking.slotId),
+      user: tapInUserFromSession(session.user),
       role: "viewer",
       ...(checkout ? { scheduledEventId: ticket.eventId, ticketId: booking.tapinTicketId } : {}),
     });

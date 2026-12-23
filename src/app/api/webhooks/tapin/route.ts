@@ -1,9 +1,9 @@
-import { and, eq, gt, isNull } from "drizzle-orm";
+import { and, eq, gt, isNotNull, isNull } from "drizzle-orm";
 import { Webhook } from "svix";
 import { z } from "zod";
 
 import { db, ensureDbReady } from "@/db";
-import { bookings, celebrities, ticketSessions } from "@/db/schema";
+import { bookings, celebrities, ticketSessions, users } from "@/db/schema";
 import { reconcile } from "@/lib/broadcast";
 import { instantDurationMs, isInstant } from "@/lib/offers";
 
@@ -33,19 +33,22 @@ export async function POST(request: Request) {
   const parsed = fulfillment.safeParse(payload);
   if (!parsed.success) return reply(400);
   const { communityHandle, scheduledEventId, ticketId, ticketDefinitionId, purchaserExternalId } = parsed.data.data;
-  if (!ticketDefinitionId || !purchaserExternalId) return reply();
+  if (!ticketDefinitionId) return reply();
 
   try {
     await ensureDbReady();
-    // The purchase ID is distinct from the definition selected at checkout.
-    // Bind both to the original event and exact SSO buyer, never an email or a slot time.
+    // Each reservation owns one unique event with a single interactive seat.
+    // An existing TapIn account may have no partner ID. A signed null proves
+    // the seat sold, not who bought it. TapIn checks the actual ticket on entry.
     const [row] = await db.select({ ticket: ticketSessions, booking: bookings })
       .from(ticketSessions).innerJoin(bookings, eq(bookings.id, ticketSessions.bookingId))
       .innerJoin(celebrities, eq(celebrities.id, bookings.celebrityId))
+      .innerJoin(users, eq(users.id, bookings.userId))
       .where(and(
         eq(ticketSessions.communityHandle, communityHandle), eq(celebrities.tapinCommunityHandle, communityHandle),
         eq(ticketSessions.eventId, scheduledEventId), eq(bookings.tapinScheduledEventId, scheduledEventId),
-        eq(bookings.tapinTicketId, ticketDefinitionId), eq(bookings.userId, purchaserExternalId),
+        eq(bookings.tapinTicketId, ticketDefinitionId),
+        purchaserExternalId === null ? isNotNull(users.emailVerified) : eq(bookings.userId, purchaserExternalId),
       ));
     if (!row) return reply();
     const { ticket, booking } = row;
@@ -60,7 +63,9 @@ export async function POST(request: Request) {
           deadline: instant ? now + instantDurationMs : ticket.deadline,
         }).where(and(eq(ticketSessions.bookingId, booking.id), isNull(ticketSessions.purchaseId),
           eq(ticketSessions.phase, "pending"), gt(ticketSessions.deadline, now))).returning();
-        if (won) await tx.update(bookings).set({ status: "confirmed" }).where(eq(bookings.id, booking.id));
+        if (won) await tx.update(bookings).set({
+          status: purchaserExternalId === null ? "ticket_issued" : "confirmed",
+        }).where(eq(bookings.id, booking.id));
       });
     }
     await reconcile(booking.id);

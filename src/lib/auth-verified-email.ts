@@ -56,7 +56,7 @@ export function mapGoogleProfileToUser(profile: GoogleOidcProfileLike): {
  *
  * - Google OAuth sign-in: true strictly when Google's OIDC profile sets `email_verified === true`
  *   with a non-empty email.
- * - Any other sign-in provider (such as local Demo Fan credentials): always false.
+ * - Any other sign-in provider: always false.
  * - Subsequent token reads (no `provider`): preserve an already-verified boolean, defaulting to false.
  */
 export function resolveJwtEmailVerified(params: {

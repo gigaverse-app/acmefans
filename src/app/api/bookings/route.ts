@@ -5,8 +5,9 @@ import { z } from "zod";
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities, coupons, sessionSlots, ticketSessions } from "@/db/schema";
 import { auth } from "@/lib/auth";
+import { tapInUserFromSession } from "@/lib/auth-verified-email";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
-import { bookingViewer, communityIdle, instantDurationMs, isInstant } from "@/lib/offers";
+import { communityIdle, instantDurationMs, isInstant } from "@/lib/offers";
 import { deterministicId } from "@/lib/idempotency";
 import {
   createSignInLink,
@@ -27,7 +28,7 @@ const createBookingSchema = z.object({
 export async function POST(request: NextRequest) {
   await ensureDbReady();
   const session = await auth();
-  if (!session?.user?.id) {
+  if (!session?.user?.id || !session.user.emailIsVerified || !session.user.email) {
     return NextResponse.json({ error: "Please sign in to book a 1:1 session." }, { status: 401 });
   }
 
@@ -90,7 +91,7 @@ export async function POST(request: NextRequest) {
   const checkout = async (scheduledEventId: string, ticketId: string, status: number) => {
     const link = await createSignInLink({
       communityHandle: handle,
-      user: bookingViewer(session.user, slot.id),
+      user: tapInUserFromSession(session.user),
       role: "viewer",
       scheduledEventId,
       ticketId,

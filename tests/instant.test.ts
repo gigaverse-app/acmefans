@@ -17,7 +17,7 @@ const { ticketSessions, bookings, users, sessionSlots, celebrities } = await imp
 const { POST: book } = await import("@/app/api/bookings/route");
 const { GET: studio } = await import("@/app/api/studio/go-live/route");
 await ensureDbReady();
-await db.insert(users).values(user);
+await db.insert(users).values({ ...user, emailVerified: new Date() });
 const [talent] = await db.select().from(celebrities).where(eq(celebrities.isLiveNow, true));
 const handle = talent.tapinCommunityHandle;
 const event = "event-1";
@@ -72,10 +72,10 @@ test("AcmeFans assigns readable, stable usernames and reserves stage names", asy
   expect(publicUsername("A".repeat(80))).toHaveLength(20);
   await db.insert(users).values(["one", "two", "three", "four"].map(id => ({ id })));
   const names = await Promise.all(["one", "two"].map(id => assignUsername(id, "Alex Rivera")));
-  expect([...names].sort()).toEqual(["alex_rivera", "alex_rivera2"]);
+  expect([...names].sort()).toEqual(["alex", "alex2"]);
   expect(await assignUsername("one", "Changed Name")).toBe(names[0]);
-  expect(await assignUsername("three", "Chef Kenji Sato")).toBe("chef_kenji_sato2");
-  expect(await assignUsername("four", "Google Surname", true)).toBe("google");
+  expect(await assignUsername("three", "chef_kenji_sato")).toBe("chef_kenji_sato2");
+  expect(await assignUsername("four", "Google Surname")).toBe("google");
 });
 
 test("fans cannot mint a studio host SSO link", async () => {
@@ -99,7 +99,7 @@ mock.module("@vercel/sandbox", () => ({ APIError: class extends Error {}, Sandbo
   }),
   get: async ({ name }: { name: string }) => ({ status: "running", stop: async () => { if (failStop) throw Error("busy"); stopped.push(name); } }),
 } }));
-const { availableSlots, bookingViewer, isInstant } = await import("@/lib/offers");
+const { availableSlots, isInstant } = await import("@/lib/offers");
 const { POST: webhook } = await import("@/app/api/webhooks/tapin/route");
 const { POST: callback } = await import("@/app/api/broadcast/[bookingId]/callback/route");
 const { GET: enter } = await import("@/app/api/bookings/[bookingId]/join/route");
@@ -121,8 +121,11 @@ function deliver(fields = {}, tamper = false, time = new Date()) {
   }));
 }
 
-test("scheduled viewers still use the verified Google email", () => {
-  expect(bookingViewer(user, "scheduled")).toMatchObject({ email: user.email, emailVerified: true });
+test("a legacy unverified session cannot create a booking", async () => {
+  user.emailIsVerified = false;
+  try {
+    expect((await book(request("no-slot"))).status).toBe(401);
+  } finally { user.emailIsVerified = true; }
 });
 
 test("concurrent refreshes offer one near-term session per live profile and rotate stale inventory", async () => {
@@ -185,10 +188,8 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
     body: JSON.stringify({ status, scheduledEventId: event, roomId }),
   }), context);
   expect(links[0]).toMatchObject({ role: "viewer", scheduledEventId: event, ticketId: ticket });
-  // An email that already belongs to a native account must not switch the buyer
-  // away from the partner identity required by the fulfillment webhook.
   expect(links[0]).toHaveProperty("user.id", user.id);
-  expect(links[0]).not.toHaveProperty("user.email");
+  expect(links[0]).toHaveProperty("user.email", user.email);
   expect((await book(request(slot.id))).status).toBe(200);
   expect((await book(request(slot.id, "competitor"))).status).toBe(409);
   const busy = async () => (await availableSlots(talent.id)).some(s => isInstant(s.id));
@@ -249,11 +250,11 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   activeEvent = event;
   expect((await join()).headers.get("location")).toContain("checkout.invalid");
   expect(links.at(-1)).toMatchObject({ role: "viewer" });
-  expect(broadcasts[0]).toEqual({ host: { id: `acmefans_host_${talent.id}`, firstName: talent.name } });
+  expect(broadcasts[0]).toEqual({ host: { id: `acmefans_talent_${talent.id}`, firstName: talent.name } });
   for (const link of links) {
     expect(link).toHaveProperty("user.id", user.id);
     expect(link).toHaveProperty("user.username", user.username);
-    expect(link).not.toHaveProperty("user.email");
+    expect(link).toHaveProperty("user.email", user.email);
   }
   expect((await report("ended", env.CALLBACK_TOKEN)).status).toBe(204);
   expect((await report("ended", env.CALLBACK_TOKEN)).status).toBe(204);
@@ -312,11 +313,33 @@ test("a stale pre-provisioned event is repaired before checkout, without replaci
   expect((await db.select().from(bookings))[0].tapinScheduledEventId).toBe(event);
 });
 
+test("an existing TapIn account can start its exact event without asserting a fan identity", async () => {
+  await db.delete(bookings);
+  const [slot] = await availableSlots(talent.id);
+  expect(isInstant(slot.id)).toBe(true);
+  const before = workers.length;
+  expect((await book(request(slot.id))).status).toBe(201);
+  const native = { purchaserExternalId: null };
+  for (const mismatch of [{ communityHandle: "other" }, { scheduledEventId: "other" },
+    { ticketDefinitionId: "other" }, { ticketDefinitionId: null }, { purchaserExternalId: "other" }]) {
+    expect((await deliver({ ...native, ...mismatch })).status).toBe(204);
+  }
+  expect((await deliver(native, true)).status).toBe(401);
+  expect((await deliver({ purchaserExternalId: undefined })).status).toBe(400);
+  expect(workers).toHaveLength(before);
+  expect((await deliver(native)).status).toBe(204);
+  expect((await deliver(native)).status).toBe(204);
+  expect(workers).toHaveLength(before + 1);
+  expect((await db.select().from(bookings))[0].status).toBe("ticket_issued");
+  expect((await db.select().from(ticketSessions))[0].purchaseId).toBe(fulfillment.ticketId);
+});
+
 test("a scheduled ticket keeps its own end time and never launches an instant host", async () => {
   await db.delete(bookings);
   const slot = (await availableSlots(talent.id)).find(s => !isInstant(s.id))!;
   const before = workers.length;
   expect((await book(request(slot.id))).status).toBe(201);
+  expect(links.at(-1)).toHaveProperty("user.email", user.email);
   expect((await deliver()).status).toBe(204);
   expect((await db.select().from(ticketSessions))[0]).toMatchObject({
     phase: "scheduled", deadline: Date.parse(slot.endsAt),

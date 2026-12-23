@@ -9,7 +9,7 @@ import { publicUsername } from "@/lib/usernames";
 import { tapInUserFromSession } from "@/lib/auth-verified-email";
 import { normalizeRetryAfterSeconds } from "@/lib/community-setup";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
-import { createSignInLink, ensureCommunity, TapInError } from "@/lib/tapin";
+import { createSignInLink, ensureCommunity, talentExternalId, TapInError } from "@/lib/tapin";
 
 // Creating a community can take about 10 seconds before the calls that follow it.
 export const maxDuration = 60;
@@ -71,7 +71,7 @@ export async function GET(request: NextRequest) {
     const hostUser =
       persona === "celebrity"
         ? {
-            id: `acmefans_host_${celebrity.id}`,
+            id: talentExternalId(celebrity.id),
             name: celebrity.name,
             username: publicUsername(celebrity.name),
             emailVerified: false,

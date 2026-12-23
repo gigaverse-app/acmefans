@@ -111,7 +111,7 @@ export default async function BookingsPage({
                       {isConfirmed ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          Ticket confirmed
+                          {booking.status === "ticket_issued" ? "Ticket issued · TapIn verifies access" : "Ticket confirmed"}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">

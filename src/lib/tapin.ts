@@ -382,11 +382,15 @@ export async function eventIsLive(ref: EventRef) {
   return event.scheduledEventId === ref.eventId && event.status === "STARTED";
 }
 
+// Full talent accounts are provisioned once through trusted sign-in. The legacy
+// acmefans_host_ IDs are already bound to demo guests and cannot be upgraded by SSO.
+export function talentExternalId(celebrityId: string) {
+  return `acmefans_talent_${celebrityId}`;
+}
+
 export async function startBroadcast(ref: EventRef, celebrity: { id: string; name: string }) {
-  // Broadcast accepts no username. Keep the public stage name together so
-  // TapIn can use the entire name when provisioning a new host.
   const data = await tapinRequest("POST", eventPath(ref) + "/broadcast/start", {
-    host: { id: `acmefans_host_${celebrity.id}`, firstName: celebrity.name },
+    host: { id: talentExternalId(celebrity.id), firstName: celebrity.name },
   });
   return z.object({
     scheduledEventId: z.literal(ref.eventId),

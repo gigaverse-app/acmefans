@@ -1,5 +1,4 @@
 import { and, asc, eq, gt, ne, notExists, or, sql } from "drizzle-orm";
-import { tapInUserFromSession, type TapInSessionUserLike } from "@/lib/auth-verified-email";
 import { db, libsqlClient } from "@/db";
 import { bookings, celebrities, sessionSlots, ticketSessions } from "@/db/schema";
 
@@ -7,13 +6,6 @@ const minute = 60_000;
 export const instantMinutes = 5;
 export const instantDurationMs = instantMinutes * minute;
 export const isInstant = (id: string) => id.startsWith("instant-");
-
-// A verified email that belongs to an independent TapIn account can select
-// that account without a partner identity. Instant fulfillment must be able
-// to correlate the same external ID for checkout, resume and viewer entry.
-export function bookingViewer(user: TapInSessionUserLike, slotId: string) {
-  return tapInUserFromSession(isInstant(slotId) ? { id: user.id, name: user.name, username: user.username } : user);
-}
 
 // TapIn allows one room per community. Use the same predicate for presentation
 // and the transactional slot claim. Only an unfulfilled reservation can expire

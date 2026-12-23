@@ -12,9 +12,9 @@ export function publicUsername(displayName: string) {
 
 const stageNames = SEED_CELEBRITIES.map(({ name }) => publicUsername(name));
 
-export async function assignUsername(userId: string, name: string, fromGoogle = false) {
-  // A demo fan supplies a public display name. Keep Google surnames out of handles.
-  const base = publicUsername(fromGoogle ? name.trim().split(/\s+/)[0] : name);
+export async function assignUsername(userId: string, name: string) {
+  // Keep Google surnames out of public handles.
+  const base = publicUsername(name.trim().split(/\s+/)[0]);
   await ensureDbReady();
   for (;;) {
     const matches = await db.select().from(fanUsernames).where(or(
