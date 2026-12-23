@@ -141,12 +141,12 @@ export async function POST(request: NextRequest) {
     );
     const slotEnd = new Date(slotStart.getTime() + durationMs);
 
-    if (!scheduledEventId) {
+    const provisionSlotEvent = async (suffix = "") => {
       let provisioned: Awaited<ReturnType<typeof ensureScheduledOneOnOneEvent>>;
       try {
         provisioned = await ensureScheduledOneOnOneEvent({
           communityHandle: celebrity.tapinCommunityHandle,
-          idempotencyKey: `acmefans-slot-${slot.id}`,
+          idempotencyKey: `acmefans-slot-${celebrity.tapinCommunityHandle}-${slot.id}${suffix}`,
           title: slot.title,
           description: slot.description,
           startTime: slotStart.toISOString(),
@@ -159,7 +159,7 @@ export async function POST(request: NextRequest) {
         if (finalPriceCents === 0 && err instanceof TapInError && err.status === 400) {
           provisioned = await ensureScheduledOneOnOneEvent({
             communityHandle: celebrity.tapinCommunityHandle,
-            idempotencyKey: `acmefans-slot-${slot.id}-free`,
+            idempotencyKey: `acmefans-slot-${celebrity.tapinCommunityHandle}-${slot.id}${suffix}-free`,
             title: slot.title,
             description: slot.description,
             startTime: slotStart.toISOString(),
@@ -173,31 +173,58 @@ export async function POST(request: NextRequest) {
         }
       }
 
-      scheduledEventId = provisioned.scheduledEventId;
-      paidTicketId = provisioned.paidTicketId;
-      freeTicketId = provisioned.freeTicketId;
-
       await db
         .update(sessionSlots)
         .set({
-          tapinScheduledEventId: scheduledEventId,
-          tapinPaidTicketId: paidTicketId,
-          tapinFreeTicketId: freeTicketId,
+          tapinScheduledEventId: provisioned.scheduledEventId,
+          tapinPaidTicketId: provisioned.paidTicketId,
+          tapinFreeTicketId: provisioned.freeTicketId,
         })
         .where(eq(sessionSlots.id, slot.id));
+
+      return provisioned;
+    };
+
+    const hadCachedEvent = Boolean(scheduledEventId);
+    if (!scheduledEventId) {
+      const provisioned = await provisionSlotEvent();
+      scheduledEventId = provisioned.scheduledEventId;
+      paidTicketId = provisioned.paidTicketId;
+      freeTicketId = provisioned.freeTicketId;
     }
 
-    const chosenTicketId = finalPriceCents === 0 ? freeTicketId ?? paidTicketId : paidTicketId;
+    let chosenTicketId = finalPriceCents === 0 ? freeTicketId ?? paidTicketId : paidTicketId;
     const tapinCouponCode = finalPriceCents > 0 ? appliedCoupon?.tapinCouponCode ?? celebrity.tapinCouponCode : null;
 
-    const signInLink = await createSignInLink({
-      communityHandle: celebrity.tapinCommunityHandle,
-      user: tapInUser,
-      role: "viewer",
-      scheduledEventId,
-      ticketId: chosenTicketId,
-      couponCode: tapinCouponCode,
-    });
+    let signInLink: Awaited<ReturnType<typeof createSignInLink>>;
+    try {
+      signInLink = await createSignInLink({
+        communityHandle: celebrity.tapinCommunityHandle,
+        user: tapInUser,
+        role: "viewer",
+        scheduledEventId,
+        ticketId: chosenTicketId,
+        couponCode: tapinCouponCode,
+      });
+    } catch (err) {
+      if (hadCachedEvent && err instanceof TapInError && err.status === 404) {
+        const provisioned = await provisionSlotEvent(`-r${Date.now()}`);
+        scheduledEventId = provisioned.scheduledEventId;
+        paidTicketId = provisioned.paidTicketId;
+        freeTicketId = provisioned.freeTicketId;
+        chosenTicketId = finalPriceCents === 0 ? freeTicketId ?? paidTicketId : paidTicketId;
+        signInLink = await createSignInLink({
+          communityHandle: celebrity.tapinCommunityHandle,
+          user: tapInUser,
+          role: "viewer",
+          scheduledEventId,
+          ticketId: chosenTicketId,
+          couponCode: tapinCouponCode,
+        });
+      } else {
+        throw err;
+      }
+    }
 
     await db
       .insert(bookings)
