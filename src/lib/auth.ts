@@ -1,12 +1,33 @@
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
-import { eq } from "drizzle-orm";
-import NextAuth from "next-auth";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import NextAuth, { type DefaultSession } from "next-auth";
 import type { Provider } from "next-auth/providers";
 import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 
 import { db, ensureDbReady } from "@/db";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
+import {
+  type GoogleOidcProfileLike,
+  mapGoogleProfileToUser,
+  normalizeEmail,
+  resolveJwtEmailVerified,
+} from "@/lib/auth-verified-email";
+
+declare module "next-auth" {
+  interface Session {
+    user: {
+      id: string;
+      emailIsVerified?: boolean;
+    } & DefaultSession["user"];
+  }
+}
+
+declare module "@auth/core/jwt" {
+  interface JWT {
+    emailIsVerified?: boolean;
+  }
+}
 
 export const hasGoogleOAuth = Boolean(
   process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim(),
@@ -23,6 +44,9 @@ if (hasGoogleOAuth) {
       clientId: process.env.GOOGLE_CLIENT_ID!,
       clientSecret: process.env.GOOGLE_CLIENT_SECRET!,
       allowDangerousEmailAccountLinking: true,
+      profile(profile) {
+        return mapGoogleProfileToUser(profile);
+      },
     }),
   );
 }
@@ -76,15 +100,51 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     signIn: "/signin",
   },
   callbacks: {
-    async jwt({ token, user }) {
+    async jwt({ token, user, account, profile }) {
       if (user?.id) {
         token.sub = user.id;
       }
+
+      const googleProfile =
+        account?.provider === "google" ? (profile as GoogleOidcProfileLike | undefined) : undefined;
+      const emailIsVerified = resolveJwtEmailVerified({
+        previous: token.emailIsVerified,
+        provider: account?.provider,
+        profile: googleProfile,
+      });
+      token.emailIsVerified = emailIsVerified;
+
+      if (account?.provider === "google" && user?.id) {
+        if (emailIsVerified) {
+          const verifiedEmail = normalizeEmail(googleProfile?.email);
+          if (verifiedEmail) {
+            await ensureDbReady();
+            await db
+              .update(users)
+              .set({ emailVerified: new Date() })
+              .where(
+                and(
+                  eq(users.id, user.id),
+                  eq(users.email, verifiedEmail),
+                  isNull(users.emailVerified),
+                ),
+              );
+          }
+        } else {
+          await ensureDbReady();
+          await db
+            .update(users)
+            .set({ emailVerified: null })
+            .where(and(eq(users.id, user.id), isNotNull(users.emailVerified)));
+        }
+      }
+
       return token;
     },
     async session({ session, token }) {
       if (session.user && token.sub) {
         session.user.id = token.sub;
+        session.user.emailIsVerified = token.emailIsVerified === true;
       }
       return session;
     },

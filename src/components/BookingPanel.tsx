@@ -2,9 +2,18 @@
 
 import { ArrowRight, Calendar, Check, Lock, Sparkles, Tag, X } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
+import {
+  CommunitySetupNotice,
+  createClientIdempotencyKey,
+  usePendingCommunityRetry,
+} from "@/components/CommunitySetupNotice";
 import { useCoupon } from "@/components/CouponContext";
+import {
+  COMMUNITY_SETUP_TIMED_OUT_MESSAGE,
+  isCommunitySetupPendingResponse,
+} from "@/lib/community-setup";
 import { formatSlotTime, formatUsd } from "@/lib/format";
 
 export interface BookableSlotOption {
@@ -14,6 +23,12 @@ export interface BookableSlotOption {
   endsAt: string;
   priceCents: number;
   status: string;
+}
+
+interface PendingBookingPayload {
+  slotId: string;
+  couponCode: string | null;
+  idempotencyKey: string;
 }
 
 interface BookingPanelProps {
@@ -46,6 +61,73 @@ export function BookingPanel({
   const discountCents = coupon ? Math.round((originalPriceCents * coupon.percentOff) / 100) : 0;
   const finalPriceCents = Math.max(0, originalPriceCents - discountCents);
 
+  const submitBookingRequest = useCallback(async (payload: PendingBookingPayload) => {
+    const response = await fetch("/api/bookings", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Idempotency-Key": payload.idempotencyKey,
+      },
+      body: JSON.stringify(payload),
+    });
+    const data = (await response.json().catch(() => ({}))) as {
+      checkoutUrl?: string;
+      error?: string;
+    };
+
+    if (response.status === 202 && isCommunitySetupPendingResponse(data)) {
+      return { kind: "pending" as const, data };
+    }
+
+    if (response.status === 401) {
+      return { kind: "unauthorized" as const };
+    }
+
+    if (!response.ok || !data.checkoutUrl) {
+      return {
+        kind: "error" as const,
+        error: data.error || "Could not start booking. Please try again.",
+      };
+    }
+
+    return { kind: "ready" as const, checkoutUrl: data.checkoutUrl };
+  }, []);
+
+  const {
+    pending,
+    checking,
+    secondsRemaining,
+    startWaiting,
+    clearWaiting,
+    checkNow,
+  } = usePendingCommunityRetry<PendingBookingPayload>({
+    storageKey: `acmefans:pending-booking:${celebritySlug}`,
+    enabled: isSignedIn,
+    onTimedOut: () => setBookingError(COMMUNITY_SETUP_TIMED_OUT_MESSAGE),
+    onRetry: async (payload) => {
+      setBookingError(null);
+      const result = await submitBookingRequest(payload);
+      if (result.kind === "pending") {
+        startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
+      } else if (result.kind === "ready") {
+        clearWaiting();
+        window.location.assign(result.checkoutUrl);
+      } else if (result.kind === "unauthorized") {
+        clearWaiting();
+        router.push(`/signin?callbackUrl=${encodeURIComponent(`/talent/${celebritySlug}`)}`);
+      } else {
+        clearWaiting();
+        setBookingError(result.error);
+      }
+    },
+  });
+
+  useEffect(() => {
+    if (pending?.payload.slotId && slots.some((s) => s.id === pending.payload.slotId)) {
+      setSelectedSlotId(pending.payload.slotId);
+    }
+  }, [pending, slots]);
+
   const handleApplyCode = async (codeToApply: string) => {
     setCouponError(null);
     setCheckingCoupon(true);
@@ -59,7 +141,7 @@ export function BookingPanel({
   };
 
   const handleBook = async () => {
-    if (!selectedSlot) return;
+    if (!selectedSlot || pending) return;
     if (!isSignedIn) {
       router.push(`/signin?callbackUrl=${encodeURIComponent(`/talent/${celebritySlug}`)}`);
       return;
@@ -67,24 +149,35 @@ export function BookingPanel({
 
     setSubmitting(true);
     setBookingError(null);
+    const payload: PendingBookingPayload = {
+      slotId: selectedSlot.id,
+      couponCode: coupon?.code ?? null,
+      idempotencyKey: createClientIdempotencyKey(),
+    };
+
     try {
-      const response = await fetch("/api/bookings", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          slotId: selectedSlot.id,
-          couponCode: coupon?.code ?? null,
-        }),
-      });
-      const data = (await response.json()) as { checkoutUrl?: string; error?: string };
-      if (!response.ok || !data.checkoutUrl) {
-        setBookingError(data.error || "Could not start booking. Please try again.");
+      const result = await submitBookingRequest(payload);
+      if (result.kind === "pending") {
+        startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
         setSubmitting(false);
         return;
       }
 
+      if (result.kind === "unauthorized") {
+        router.push(`/signin?callbackUrl=${encodeURIComponent(`/talent/${celebritySlug}`)}`);
+        setSubmitting(false);
+        return;
+      }
+
+      if (result.kind === "error") {
+        setBookingError(result.error);
+        setSubmitting(false);
+        return;
+      }
+
+      clearWaiting();
       // Redirect browser straight to ticket checkout (seamless SSO — zero separate signup)
-      window.location.assign(data.checkoutUrl);
+      window.location.assign(result.checkoutUrl);
     } catch {
       setBookingError("Network error while creating your booking.");
       setSubmitting(false);
@@ -131,8 +224,9 @@ export function BookingPanel({
               <button
                 key={slot.id}
                 type="button"
+                disabled={Boolean(pending)}
                 onClick={() => setSelectedSlotId(slot.id)}
-                className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition ${
+                className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition disabled:cursor-not-allowed disabled:opacity-75 ${
                   isSelected
                     ? "border-neutral-950 bg-neutral-950 text-white shadow-sm"
                     : "border-stone-200 bg-stone-50/70 text-neutral-800 hover:border-stone-400"
@@ -239,6 +333,19 @@ export function BookingPanel({
         </div>
       </div>
 
+      {pending && (
+        <div className="mt-4">
+          <CommunitySetupNotice
+            message={pending.message}
+            detail={`Holding your 1:1 booking with ${celebrityName}. You'll continue to checkout automatically.`}
+            secondsRemaining={secondsRemaining}
+            checking={checking}
+            onCheckNow={checkNow}
+            onCancel={clearWaiting}
+          />
+        </div>
+      )}
+
       {bookingError && (
         <div className="mt-4 rounded-xl bg-rose-50 px-3.5 py-2.5 text-xs text-rose-700 ring-1 ring-rose-200">
           {bookingError}
@@ -247,11 +354,13 @@ export function BookingPanel({
 
       <button
         type="button"
-        disabled={submitting || !selectedSlot}
+        disabled={submitting || Boolean(pending) || !selectedSlot}
         onClick={() => void handleBook()}
         className="mt-5 flex w-full items-center justify-center gap-2 rounded-full bg-neutral-950 px-6 py-3.5 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800 disabled:opacity-60"
       >
-        {submitting ? (
+        {pending ? (
+          "Waiting for room setup..."
+        ) : submitting ? (
           "Opening ticket checkout..."
         ) : !isSignedIn ? (
           <>

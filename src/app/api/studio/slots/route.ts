@@ -5,7 +5,12 @@ import { z } from "zod";
 import { db, ensureDbReady } from "@/db";
 import { celebrities, sessionSlots } from "@/db/schema";
 import { auth } from "@/lib/auth";
+import { communitySetupPendingResponse } from "@/lib/community-setup-response";
+import { deterministicId } from "@/lib/idempotency";
 import { ensureCommunity, ensureScheduledOneOnOneEvent, TapInError } from "@/lib/tapin";
+
+// Creating a community can take about 10 seconds before the calls that follow it.
+export const maxDuration = 60;
 
 const createSlotSchema = z.object({
   celebrityId: z.string().min(1),
@@ -14,6 +19,7 @@ const createSlotSchema = z.object({
   startsAt: z.string().datetime(),
   durationMinutes: z.coerce.number().int().min(10).max(60).default(15),
   priceDollars: z.coerce.number().min(0).max(5000),
+  idempotencyKey: z.string().trim().min(1).max(128).optional().nullable(),
 });
 
 export async function POST(request: NextRequest) {
@@ -48,18 +54,41 @@ export async function POST(request: NextRequest) {
   const start = new Date(parsed.data.startsAt);
   const end = new Date(start.getTime() + parsed.data.durationMinutes * 60 * 1000);
   const priceCents = Math.round(parsed.data.priceDollars * 100);
-  const slotId = `slot_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+  const idempotencyKey =
+    parsed.data.idempotencyKey?.trim() || request.headers.get("idempotency-key")?.trim() || null;
+  const slotId = idempotencyKey
+    ? deterministicId("slot", `${session.user.id}:${celebrity.id}:${idempotencyKey}`, 12)
+    : `slot_${crypto.randomUUID().replace(/-/g, "").slice(0, 12)}`;
+
+  if (idempotencyKey) {
+    const [existingSlot] = await db
+      .select()
+      .from(sessionSlots)
+      .where(eq(sessionSlots.id, slotId))
+      .limit(1);
+
+    if (existingSlot) {
+      return NextResponse.json(
+        { id: existingSlot.id, celebritySlug: celebrity.slug },
+        { status: 200, headers: { "Cache-Control": "no-store" } },
+      );
+    }
+  }
 
   let tapinScheduledEventId: string;
   let tapinPaidTicketId: string | null;
   let tapinFreeTicketId: string | null;
 
   try {
-    await ensureCommunity({
+    const community = await ensureCommunity({
       handle: celebrity.tapinCommunityHandle,
       name: celebrity.name,
       description: celebrity.tagline,
     });
+    if (community.setupStatus === "pending") {
+      return communitySetupPendingResponse(community.retryAfterSeconds, celebrity.name);
+    }
+
     const provisioned = await ensureScheduledOneOnOneEvent({
       communityHandle: celebrity.tapinCommunityHandle,
       idempotencyKey: `acmefans-slot-${slotId}`,
@@ -80,20 +109,26 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: message }, { status });
   }
 
-  await db.insert(sessionSlots).values({
-    id: slotId,
-    celebrityId: celebrity.id,
-    title: parsed.data.title,
-    description: parsed.data.description || `${parsed.data.durationMinutes}-minute 1:1 session with ${celebrity.name}.`,
-    startsAt: start.toISOString(),
-    endsAt: end.toISOString(),
-    timezone: "America/New_York",
-    priceCents,
-    status: "open",
-    tapinScheduledEventId,
-    tapinPaidTicketId,
-    tapinFreeTicketId,
-  });
+  await db
+    .insert(sessionSlots)
+    .values({
+      id: slotId,
+      celebrityId: celebrity.id,
+      title: parsed.data.title,
+      description: parsed.data.description || `${parsed.data.durationMinutes}-minute 1:1 session with ${celebrity.name}.`,
+      startsAt: start.toISOString(),
+      endsAt: end.toISOString(),
+      timezone: "America/New_York",
+      priceCents,
+      status: "open",
+      tapinScheduledEventId,
+      tapinPaidTicketId,
+      tapinFreeTicketId,
+    })
+    .onConflictDoNothing();
 
-  return NextResponse.json({ id: slotId, celebritySlug: celebrity.slug }, { status: 201 });
+  return NextResponse.json(
+    { id: slotId, celebritySlug: celebrity.slug },
+    { status: 201, headers: { "Cache-Control": "no-store" } },
+  );
 }

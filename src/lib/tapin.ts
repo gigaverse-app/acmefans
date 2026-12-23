@@ -6,6 +6,9 @@
  * (checkout + live rooms). There is no mock or sandbox fallback.
  */
 
+import { normalizeEmail } from "@/lib/auth-verified-email";
+import { DEFAULT_COMMUNITY_SETUP_RETRY_SECONDS } from "@/lib/community-setup";
+
 export interface TapInTicket {
   id: string;
   type: "interactive" | "view_only";
@@ -25,14 +28,49 @@ export interface TapInSignInLink {
   expiresAt: string;
 }
 
+export type TapInCommunitySetupStatus = "ready" | "pending";
+
+export interface TapInCommunityResult {
+  handle: string;
+  name: string;
+  setupStatus: TapInCommunitySetupStatus;
+  retryAfterSeconds?: number;
+}
+
+interface TapInCommunityApiBody {
+  handle?: string;
+  name?: string;
+  setupStatus?: "ready" | "pending" | "failed";
+}
+
 export class TapInError extends Error {
   constructor(
     public readonly status: number,
     message: string,
+    public readonly retryAfterSeconds?: number,
   ) {
     super(message);
     this.name = "TapInError";
   }
+}
+
+function parseRetryAfterSeconds(headerValue: string | null): number {
+  if (!headerValue) return DEFAULT_COMMUNITY_SETUP_RETRY_SECONDS;
+  const trimmed = headerValue.trim();
+  if (/^\d+$/.test(trimmed)) {
+    const parsed = Number.parseInt(trimmed, 10);
+    if (Number.isFinite(parsed) && parsed >= 1) {
+      return parsed;
+    }
+  }
+  const dateMs = Date.parse(trimmed);
+  if (Number.isFinite(dateMs)) {
+    const diffSeconds = Math.ceil((dateMs - Date.now()) / 1000);
+    if (diffSeconds >= 1) {
+      return diffSeconds;
+    }
+  }
+  return DEFAULT_COMMUNITY_SETUP_RETRY_SECONDS;
 }
 
 export function requireTapInApiKey(): string {
@@ -57,12 +95,12 @@ function rewriteWebOrigin(rawUrl: string): string {
   return parsed.toString();
 }
 
-async function tapinRequest<T>(
+async function tapinRawRequest<T>(
   method: "GET" | "POST",
   path: string,
   body?: unknown,
   extraHeaders?: Record<string, string>,
-): Promise<T> {
+): Promise<{ status: number; headers: Headers; data: T }> {
   const apiKey = requireTapInApiKey();
 
   const response = await fetch(`${apiBaseUrl()}${path}`, {
@@ -86,32 +124,130 @@ async function tapinRequest<T>(
     } catch {
       // keep default status message
     }
-    throw new TapInError(response.status, detail);
+    const retryAfterHeader = response.headers.get("retry-after");
+    const retryAfterSeconds = retryAfterHeader ? parseRetryAfterSeconds(retryAfterHeader) : undefined;
+    throw new TapInError(response.status, detail, retryAfterSeconds);
   }
 
-  return (await response.json()) as T;
+  let data: T;
+  try {
+    data = (await response.json()) as T;
+  } catch {
+    data = {} as T;
+  }
+
+  return {
+    status: response.status,
+    headers: response.headers,
+    data,
+  };
+}
+
+async function tapinRequest<T>(
+  method: "GET" | "POST",
+  path: string,
+  body?: unknown,
+  extraHeaders?: Record<string, string>,
+): Promise<T> {
+  const { data } = await tapinRawRequest<T>(method, path, body, extraHeaders);
+  return data;
+}
+
+/** One of the communities this API key can use, or undefined when the handle belongs to someone else. */
+async function findOwnCommunity(handle: string): Promise<TapInCommunityApiBody | undefined> {
+  let cursor: string | null | undefined;
+  do {
+    const query = cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : "?limit=100";
+    const page = await tapinRequest<{ items: TapInCommunityApiBody[]; nextCursor?: string | null }>(
+      "GET",
+      `/v1/communities${query}`,
+    );
+    const match = page.items.find((c) => c.handle?.toLowerCase() === handle.toLowerCase());
+    if (match) return match;
+    cursor = page.nextCursor;
+  } while (cursor);
+  return undefined;
 }
 
 /**
  * Ensure a celebrity has a dedicated TapIn community.
- * Repeats safely: HTTP 409 means the community already exists.
+ *
+ * - HTTP 201 (with setupStatus "ready" or omitted) means the community is ready.
+ * - HTTP 409 means the handle or name is taken: ready when the handle is one of ours,
+ *   otherwise another community has it and a different name or handle is needed.
+ * - HTTP 202 / setupStatus "pending" (and an older API's HTTP 503 during slow setup)
+ *   mean the community is still being provisioned and the caller should check again later.
  */
 export async function ensureCommunity(params: {
   handle: string;
   name: string;
   description: string;
-}): Promise<{ handle: string; name: string }> {
+}): Promise<TapInCommunityResult> {
+  // Check local configuration before entering the remote 503 pending handler.
+  requireTapInApiKey();
+
   try {
-    return await tapinRequest<{ handle: string; name: string }>("POST", "/v1/communities", {
-      handle: params.handle,
-      name: params.name,
-      description: params.description,
-      membershipApproval: "Open",
-      searchVisibility: "Hidden",
-    });
+    const { status, headers, data } = await tapinRawRequest<TapInCommunityApiBody>(
+      "POST",
+      "/v1/communities",
+      {
+        handle: params.handle,
+        name: params.name,
+        description: params.description,
+        membershipApproval: "Open",
+        searchVisibility: "Hidden",
+      },
+    );
+
+    const handle = data.handle || params.handle;
+    const name = data.name || params.name;
+
+    if (data.setupStatus === "failed") {
+      throw new TapInError(502, "Community setup failed. Please try again.");
+    }
+
+    if (status === 202 || data.setupStatus === "pending") {
+      return {
+        handle,
+        name,
+        setupStatus: "pending",
+        retryAfterSeconds: parseRetryAfterSeconds(headers.get("retry-after")),
+      };
+    }
+
+    return {
+      handle,
+      name,
+      setupStatus: "ready",
+    };
   } catch (error) {
     if (error instanceof TapInError && error.status === 409) {
-      return { handle: params.handle, name: params.name };
+      const existing = await findOwnCommunity(params.handle);
+      if (!existing) {
+        throw new TapInError(
+          409,
+          `TapIn already has another community named "${params.name}" or using the handle "${params.handle}". Choose a different name or handle.`,
+        );
+      }
+      if (existing.setupStatus === "failed") {
+        throw new TapInError(502, "Community setup failed. Please try again.");
+      }
+      return existing.setupStatus === "pending"
+        ? {
+            handle: params.handle,
+            name: params.name,
+            setupStatus: "pending",
+            retryAfterSeconds: DEFAULT_COMMUNITY_SETUP_RETRY_SECONDS,
+          }
+        : { handle: params.handle, name: params.name, setupStatus: "ready" };
+    }
+    if (error instanceof TapInError && error.status === 503) {
+      return {
+        handle: params.handle,
+        name: params.name,
+        setupStatus: "pending",
+        retryAfterSeconds: error.retryAfterSeconds ?? DEFAULT_COMMUNITY_SETUP_RETRY_SECONDS,
+      };
     }
     throw error;
   }
@@ -200,7 +336,12 @@ export async function ensureScheduledOneOnOneEvent(params: {
  */
 export async function createSignInLink(params: {
   communityHandle: string;
-  user: { id: string; name: string };
+  user: {
+    id: string;
+    name: string;
+    email?: string | null;
+    emailVerified?: boolean;
+  };
   role: "viewer" | "host";
   scheduledEventId?: string | null;
   ticketId?: string | null;
@@ -209,11 +350,14 @@ export async function createSignInLink(params: {
   const parts = params.user.name.trim().split(/\s+/).filter(Boolean);
   const firstName = parts[0] || "AcmeFan";
   const lastName = parts.length > 1 ? parts.slice(1).join(" ") : undefined;
+  const verifiedEmail =
+    params.user.emailVerified === true ? normalizeEmail(params.user.email) : undefined;
 
   const userPayload: Record<string, string> = {
     id: params.user.id,
     firstName,
     ...(lastName ? { lastName } : {}),
+    ...(verifiedEmail ? { email: verifiedEmail } : {}),
   };
 
   const payload: Record<string, unknown> = {

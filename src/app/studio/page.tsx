@@ -1,7 +1,8 @@
 import { asc } from "drizzle-orm";
-import { Radio, Video } from "lucide-react";
+import { Video } from "lucide-react";
 import { redirect } from "next/navigation";
 
+import { StudioHostRooms } from "@/components/StudioHostRooms";
 import { StudioSlotForm } from "@/components/StudioSlotForm";
 import { db, ensureDbReady } from "@/db";
 import { celebrities } from "@/db/schema";
@@ -12,7 +13,7 @@ export const dynamic = "force-dynamic";
 export default async function StudioPage({
   searchParams,
 }: {
-  searchParams: Promise<{ error?: string }>;
+  searchParams: Promise<{ error?: string; settingUpCelebrity?: string; retryAfter?: string }>;
 }) {
   await ensureDbReady();
   const session = await auth();
@@ -20,7 +21,8 @@ export default async function StudioPage({
     redirect("/signin?callbackUrl=/studio");
   }
 
-  const { error } = await searchParams;
+  const { error, settingUpCelebrity, retryAfter } = await searchParams;
+  const parsedRetryAfter = retryAfter ? Number.parseInt(retryAfter, 10) : undefined;
   const allCelebrities = await db.select().from(celebrities).orderBy(asc(celebrities.name));
 
   return (
@@ -62,33 +64,19 @@ export default async function StudioPage({
         <p className="mt-1 text-sm text-neutral-600">
           Launch the live room directly as the celebrity host — signed in automatically.
         </p>
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {allCelebrities.map((celeb) => (
-            <div
-              key={celeb.id}
-              className="flex items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-stone-50/70 p-3.5"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={celeb.avatarUrl}
-                  alt={celeb.name}
-                  className="h-10 w-10 shrink-0 rounded-xl object-cover object-top"
-                />
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-semibold text-neutral-950">{celeb.name}</p>
-                  <p className="truncate text-xs text-neutral-500">{celeb.category}</p>
-                </div>
-              </div>
-              <a
-                href={`/api/studio/go-live?celebrityId=${encodeURIComponent(celeb.id)}`}
-                className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-neutral-950 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-neutral-800"
-              >
-                <Radio className="h-3.5 w-3.5 text-rose-400" />
-                Go Live
-              </a>
-            </div>
-          ))}
+        <div className="mt-4">
+          <StudioHostRooms
+            celebrities={allCelebrities.map((c) => ({
+              id: c.id,
+              name: c.name,
+              category: c.category,
+              avatarUrl: c.avatarUrl,
+            }))}
+            initialPendingCelebrityId={settingUpCelebrity ?? null}
+            initialRetryAfterSeconds={
+              parsedRetryAfter && Number.isFinite(parsedRetryAfter) ? parsedRetryAfter : null
+            }
+          />
         </div>
       </section>
     </div>
