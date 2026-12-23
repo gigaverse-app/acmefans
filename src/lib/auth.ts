@@ -1,5 +1,5 @@
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 import NextAuth, { type DefaultSession } from "next-auth";
 import type { Provider } from "next-auth/providers";
 import Credentials from "next-auth/providers/credentials";
@@ -114,20 +114,28 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
       });
       token.emailIsVerified = emailIsVerified;
 
-      if (account?.provider === "google" && emailIsVerified && user?.id) {
-        const verifiedEmail = normalizeEmail(googleProfile?.email);
-        if (verifiedEmail) {
+      if (account?.provider === "google" && user?.id) {
+        if (emailIsVerified) {
+          const verifiedEmail = normalizeEmail(googleProfile?.email);
+          if (verifiedEmail) {
+            await ensureDbReady();
+            await db
+              .update(users)
+              .set({ emailVerified: new Date() })
+              .where(
+                and(
+                  eq(users.id, user.id),
+                  eq(users.email, verifiedEmail),
+                  isNull(users.emailVerified),
+                ),
+              );
+          }
+        } else {
           await ensureDbReady();
           await db
             .update(users)
-            .set({ emailVerified: new Date() })
-            .where(
-              and(
-                eq(users.id, user.id),
-                eq(users.email, verifiedEmail),
-                isNull(users.emailVerified),
-              ),
-            );
+            .set({ emailVerified: null })
+            .where(and(eq(users.id, user.id), isNotNull(users.emailVerified)));
         }
       }
 

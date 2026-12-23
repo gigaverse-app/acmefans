@@ -67,7 +67,10 @@ export function BookingPanel({
       },
       body: JSON.stringify(payload),
     });
-    const data = (await response.json()) as { checkoutUrl?: string; error?: string };
+    const data = (await response.json().catch(() => ({}))) as {
+      checkoutUrl?: string;
+      error?: string;
+    };
 
     if (response.status === 202 && isCommunitySetupPendingResponse(data)) {
       return { kind: "pending" as const, data };
@@ -222,8 +225,9 @@ export function BookingPanel({
               <button
                 key={slot.id}
                 type="button"
+                disabled={Boolean(pending)}
                 onClick={() => setSelectedSlotId(slot.id)}
-                className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition ${
+                className={`flex w-full items-center justify-between rounded-2xl border px-4 py-3 text-left transition disabled:cursor-not-allowed disabled:opacity-75 ${
                   isSelected
                     ? "border-neutral-950 bg-neutral-950 text-white shadow-sm"
                     : "border-stone-200 bg-stone-50/70 text-neutral-800 hover:border-stone-400"

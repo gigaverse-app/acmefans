@@ -51,7 +51,7 @@ export function StudioHostRooms({
           cache: "no-store",
         },
       );
-      const data = (await response.json()) as { url?: string; error?: string };
+      const data = (await response.json().catch(() => ({}))) as { url?: string; error?: string };
 
       if (response.status === 202 && isCommunitySetupPendingResponse(data)) {
         return { kind: "pending" as const, data };
@@ -126,6 +126,10 @@ export function StudioHostRooms({
   ]);
 
   const handleGoLive = async (celeb: StudioHostCelebrity) => {
+    if (launchingId !== null || checking) return;
+    if (pending && pending.payload.celebrityId !== celeb.id) {
+      clearWaiting();
+    }
     const payload: PendingGoLivePayload = {
       celebrityId: celeb.id,
       celebrityName: celeb.name,
@@ -184,7 +188,7 @@ export function StudioHostRooms({
               </div>
               <button
                 type="button"
-                disabled={isLaunching || isWaitingThis}
+                disabled={launchingId !== null || checking || isWaitingThis}
                 onClick={() => void handleGoLive(celeb)}
                 className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-neutral-950 px-3.5 py-1.5 text-xs font-semibold text-white transition hover:bg-neutral-800 disabled:opacity-60"
               >

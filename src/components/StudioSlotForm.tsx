@@ -58,7 +58,10 @@ export function StudioSlotForm({ celebrities }: { celebrities: CelebrityOption[]
         idempotencyKey: payload.idempotencyKey,
       }),
     });
-    const data = (await response.json()) as { celebritySlug?: string; error?: string };
+    const data = (await response.json().catch(() => ({}))) as {
+      celebritySlug?: string;
+      error?: string;
+    };
 
     if (response.status === 202 && isCommunitySetupPendingResponse(data)) {
       return { kind: "pending" as const, data };
@@ -153,6 +156,7 @@ export function StudioSlotForm({ celebrities }: { celebrities: CelebrityOption[]
 
   return (
     <form onSubmit={(e) => void handleSubmit(e)} className="space-y-4">
+      <fieldset disabled={submitting || Boolean(pending)} className="space-y-4 disabled:opacity-75">
       <div className="grid gap-4 sm:grid-cols-2">
         <div>
           <label className="mb-1 block text-xs font-semibold text-neutral-700">Talent</label>
@@ -221,6 +225,7 @@ export function StudioSlotForm({ celebrities }: { celebrities: CelebrityOption[]
           />
         </div>
       </div>
+      </fieldset>
 
       {pending && (
         <CommunitySetupNotice

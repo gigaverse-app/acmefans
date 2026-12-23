@@ -184,6 +184,10 @@ export async function ensureCommunity(params: {
     const handle = data.handle || params.handle;
     const name = data.name || params.name;
 
+    if (data.setupStatus === "failed") {
+      throw new TapInError(502, "Community setup failed. Please try again.");
+    }
+
     if (status === 202 || data.setupStatus === "pending") {
       return {
         handle,
@@ -191,10 +195,6 @@ export async function ensureCommunity(params: {
         setupStatus: "pending",
         retryAfterSeconds: parseRetryAfterSeconds(headers.get("retry-after")),
       };
-    }
-
-    if (data.setupStatus === "failed") {
-      throw new TapInError(502, "Community setup failed. Please try again.");
     }
 
     return {

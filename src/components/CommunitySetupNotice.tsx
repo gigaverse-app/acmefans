@@ -83,39 +83,51 @@ export function usePendingCommunityRetry<TPayload>(options: {
 
   const onRetryRef = useRef(onRetry);
   onRetryRef.current = onRetry;
+  const pendingRef = useRef<PendingCommunityWait<TPayload> | null>(null);
+  pendingRef.current = pending;
   const inFlightRef = useRef(false);
 
   useEffect(() => {
     const stored = readStoredPending<TPayload>(storageKey);
     if (stored) {
+      pendingRef.current = stored;
       setPending(stored);
       setSecondsRemaining(Math.max(0, Math.ceil((stored.nextCheckAt - Date.now()) / 1000)));
     }
     setHydrated(true);
   }, [storageKey]);
 
+  const clearWaiting = useCallback(() => {
+    writeStoredPending(storageKey, null);
+    pendingRef.current = null;
+    setPending(null);
+    setSecondsRemaining(0);
+  }, [storageKey]);
+
   const startWaiting = useCallback(
     (payload: TPayload, retryAfterSeconds?: number | null, message?: string) => {
+      const now = Date.now();
+      const existingCreatedAt = pendingRef.current?.createdAt;
+      const createdAt = typeof existingCreatedAt === "number" ? existingCreatedAt : now;
+      if (now - createdAt > MAX_PENDING_AGE_MS) {
+        clearWaiting();
+        return;
+      }
       const normalized = normalizeRetryAfterSeconds(retryAfterSeconds);
       const nextState: PendingCommunityWait<TPayload> = {
         payload,
         message: message || COMMUNITY_SETUP_PENDING_MESSAGE,
         retryAfterSeconds: normalized,
-        nextCheckAt: Date.now() + normalized * 1000,
-        createdAt: Date.now(),
+        nextCheckAt: now + normalized * 1000,
+        createdAt,
       };
       writeStoredPending(storageKey, nextState);
+      pendingRef.current = nextState;
       setPending(nextState);
       setSecondsRemaining(normalized);
     },
-    [storageKey],
+    [storageKey, clearWaiting],
   );
-
-  const clearWaiting = useCallback(() => {
-    writeStoredPending(storageKey, null);
-    setPending(null);
-    setSecondsRemaining(0);
-  }, [storageKey]);
 
   const runRetry = useCallback(async (payload: TPayload) => {
     if (inFlightRef.current) return;

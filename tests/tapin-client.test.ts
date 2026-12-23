@@ -294,6 +294,10 @@ describe("TapIn Developer API client", () => {
         status: 201,
         body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "failed" },
       },
+      {
+        status: 202,
+        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "failed" },
+      },
     ];
 
     const server = http.createServer((_req, res) => {
@@ -357,6 +361,7 @@ describe("TapIn Developer API client", () => {
         setupStatus: "ready",
       });
 
+      await assert.rejects(() => ensureCommunity(params), TapInError);
       await assert.rejects(() => ensureCommunity(params), TapInError);
 
       // Missing local API key must still throw TapInError (never masked as 503 pending)
