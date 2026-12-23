@@ -15,6 +15,7 @@ mock.module("@/lib/auth", () => ({ auth: async () => ({ user }) }));
 const { db, ensureDbReady, libsqlClient } = await import("@/db");
 const { ticketSessions, bookings, users, sessionSlots, celebrities } = await import("@/db/schema");
 const { POST: book } = await import("@/app/api/bookings/route");
+const { POST: publish } = await import("@/app/api/studio/slots/route");
 const { GET: studio } = await import("@/app/api/studio/go-live/route");
 await ensureDbReady();
 await db.insert(users).values({ ...user, emailVerified: new Date() });
@@ -28,15 +29,37 @@ const broadcasts: unknown[] = [];
 const requests: string[] = [];
 let activeEvent = event;
 let hasFree = true;
+const windows = new Map<string, { id: string; input: { priceCents: number }; slots: { priceCents: number }[] }>();
+const prepared: string[] = [];
 globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
   const url = String(input);
   requests.push(url);
   const body = JSON.parse(String(init?.body ?? "null"));
   if (url.endsWith("/communities")) return Response.json({ handle });
-  if (url.endsWith("/scheduled-events")) return Response.json({
-    scheduledEventId: event,
-    tickets: [{ id: "paid", price: 15000 }, ...(hasFree ? [{ id: ticket, price: 0 }] : [])],
-  });
+  if (url.includes("/bookable-events?")) return Response.json({ events: [] });
+  if (url.endsWith("/bookable-events")) {
+    const rule = body.availability;
+    if (!body.openStageMode || body.capacity !== 1 || rule.cadence !== "once") throw Error("Invalid window");
+    const start = Date.parse(rule.startDate + "T" + rule.startTime + ":00Z") +
+      (rule.timezone === "Etc/GMT+6" ? 6 * 3600_000 : 0);
+    const id = String(windows.size + 1);
+    const input = { ...body, communityHandle: handle };
+    const window = { id, input, withdrawnAt: null, slots: [{
+      id: "opaque:" + id, eventId: id, priceCents: hasFree ? body.priceCents : 15000,
+      start: new Date(start).toISOString(), end: new Date(start + rule.durationMinutes * 60_000).toISOString(),
+      status: "available", capacity: 1, bookedCount: 0,
+    }] };
+    if (hasFree) windows.set(id, window);
+    return Response.json(window);
+  }
+  if (url.includes("/bookable-events/")) return Response.json(windows.get(url.split("/").at(-1)!));
+  if (url.endsWith("/book")) {
+    if (body !== null) throw Error("Slot preparation has no buyer authority");
+    const id = url.split("opaque%3A").at(-1)!.split("/")[0];
+    const window = windows.get(id)!;
+    prepared.push(id);
+    return Response.json({ scheduledEventId: event, ticketDefinitionId: window.input.priceCents === 0 ? ticket : "paid" });
+  }
   if (url.endsWith("/sign-in-links")) {
     if (body.scheduledEventId === "stale") return new Response(null, { status: 404 });
     links.push(body);
@@ -166,11 +189,12 @@ test("refresh retires unclaimed longer instant offers without changing scheduled
   expect(instant.tapinScheduledEventId).toBeNull();
 });
 
-test("ACMEFREE requires a zero-price definition even when a paid ticket exists", async () => {
+test("ACMEFREE refuses mismatched paid Bookable inventory", async () => {
   const [slot] = await availableSlots(talent.id);
   hasFree = false;
   try {
-    expect((await book(request(slot.id))).status).toBe(502);
+    expect((await book(request(slot.id))).status).toBe(409);
+    expect(prepared).toHaveLength(0);
     expect(links).toHaveLength(0);
   } finally { hasFree = true; }
 });
@@ -194,10 +218,13 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   expect((await book(request(slot.id, "competitor"))).status).toBe(409);
   const busy = async () => (await availableSlots(talent.id)).some(s => isInstant(s.id));
   expect(await busy()).toBe(false);
+  expect(prepared).toHaveLength(1);
   const held = (await db.select().from(sessionSlots).where(eq(sessionSlots.celebrityId, talent.id)))
     .find(s => isInstant(s.id) && s.status === "open");
   expect(held).toBeDefined();
   expect((await book(request(held!.id))).status).toBe(409);
+  expect(prepared).toHaveLength(1);
+  expect(Date.parse(held!.startsAt)).toBeGreaterThanOrEqual(Date.parse(slot.endsAt));
   const resume = () => enter(new NextRequest("https://acme.invalid/join?mode=checkout"), context);
   expect((await resume()).headers.get("location")).toContain("checkout.invalid");
   user.id = "different-buyer";
@@ -250,7 +277,7 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   activeEvent = event;
   expect((await join()).headers.get("location")).toContain("checkout.invalid");
   expect(links.at(-1)).toMatchObject({ role: "viewer" });
-  expect(broadcasts[0]).toEqual({ host: { id: `acmefans_talent_${talent.id}`, firstName: talent.name } });
+  expect(broadcasts[0]).toEqual({ openStageMode: true, host: { id: `acmefans_talent_${talent.id}`, firstName: talent.name } });
   for (const link of links) {
     expect(link).toHaveProperty("user.id", user.id);
     expect(link).toHaveProperty("user.username", user.username);
@@ -345,4 +372,46 @@ test("a scheduled ticket keeps its own end time and never launches an instant ho
     phase: "scheduled", deadline: Date.parse(slot.endsAt),
   });
   expect(workers).toHaveLength(before);
+});
+
+test("Studio publishes free windows once and defers a paid price until promo selection", async () => {
+  const send = (priceDollars: number, hours: number, key = "studio-" + hours) => publish(new NextRequest("https://acme.invalid/api/studio/slots", {
+    method: "POST", body: JSON.stringify({
+      celebrityId: talent.id, title: "Fan hangout", startsAt: new Date(Date.now() + hours * 3600_000).toISOString(),
+      priceDollars, durationMinutes: 25, idempotencyKey: key,
+    }),
+  }));
+  expect((await send(0, 8)).status).toBe(403);
+  process.env.ACME_STUDIO_EMAILS = user.email;
+  try {
+    for (const [price, hours] of [[0, 8], [50, 9], [50, 10]]) {
+      await db.delete(bookings);
+      const before = windows.size;
+      const res = await send(price, hours);
+      expect(res.status).toBe(201);
+      const { id } = await res.json();
+      expect((await send(price, hours)).status).toBe(200);
+      expect((await send(price, hours, "overlap-" + hours)).status).toBe(409);
+      expect(windows.size).toBe(before + (price === 0 ? 1 : 0));
+      const checkout = hours === 10 ? new NextRequest("https://acme.invalid/api/bookings", {
+        method: "POST", body: JSON.stringify({ slotId: id }),
+      }) : request(id);
+      expect((await book(checkout)).status).toBe(201);
+      expect(windows.size).toBe(before + 1);
+      expect(windows.get(prepared.at(-1)!)!.input.priceCents).toBe(hours === 10 ? 5000 : 0);
+      expect(links.at(-1)).toMatchObject({ ticketId: hours === 10 ? "paid" : ticket, role: "viewer" });
+    }
+  } finally { delete process.env.ACME_STUDIO_EMAILS; }
+});
+
+test("a legacy unbooked Studio listing uses the minute shown to the fan", async () => {
+  await db.delete(bookings);
+  const start = Math.floor(Date.now() / 60_000) * 60_000 + 12 * 3600_000;
+  const id = "legacy-studio";
+  await db.insert(sessionSlots).values({
+    id, celebrityId: talent.id, priceCents: 5000, title: "Hangout", description: "",
+    startsAt: new Date(start + 12_345).toISOString(), endsAt: new Date(start + 15 * 60_000 + 12_345).toISOString(),
+  });
+  expect((await book(request(id))).status).toBe(201);
+  expect((await db.select().from(ticketSessions))[0].deadline).toBe(start + 15 * 60_000);
 });

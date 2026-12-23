@@ -175,7 +175,7 @@ export default async function TalentDetailPage({
             slots={slots.map((s) => ({
               id: s.id,
               instant: isInstant(s.id),
-              durationMinutes: isInstant(s.id) ? instantMinutes : celeb.sessionDurationMinutes,
+              durationMinutes: (Date.parse(s.endsAt) - Date.parse(s.startsAt)) / 60_000,
               title: s.title,
               startsAt: s.startsAt,
               endsAt: s.endsAt,

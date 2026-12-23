@@ -121,6 +121,13 @@ export const sessionSlots = sqliteTable("session_slots", {
   uniqueIndex("instant_offer").on(table.celebrityId).where(sql`status = 'open' AND id GLOB 'instant-*'`),
 ]);
 
+// Bookable slot IDs may change on edits. Only the window and local start are durable.
+export const bookableWindows = sqliteTable("bookable_windows", {
+  slotId: text("slot_id").primaryKey().references(() => sessionSlots.id, { onDelete: "cascade" }),
+  communityHandle: text("community_handle").notNull(),
+  availabilityId: text("availability_id").notNull(),
+});
+
 export const coupons = sqliteTable("coupons", {
   code: text("code").primaryKey(),
   description: text("description").notNull(),

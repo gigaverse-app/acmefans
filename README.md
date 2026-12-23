@@ -18,6 +18,26 @@ Each idle **Live today** profile offers one instant slot within the next 15 minu
 4. AcmeFans starts the prerecorded host immediately after fulfillment. Select **Join Live** on the event. My Sessions also provides an explicit **Enter Live Room** link once the worker is ready. Never auto-join from a second tab, since a second connection with the same identity displaces the first one.
 5. Later scheduled sessions keep their scheduled host. Studio access requires a Google-verified email listed in `ACME_STUDIO_EMAILS` (comma-separated, disabled by default).
 
+### Bookable checkout
+
+The marketplace renews local offers without publishing TapIn events when someone browses.
+Instant offers use whole minutes and skip reserved calendar times, even when a fan
+abandons checkout or disconnects before the scheduled start.
+
+1. Studio publishes free windows with `POST /v1/communities/{handle}/bookable-events`.
+   For paid listings it checks the calendar with `GET` and waits for checkout to choose the price.
+   Each window offers one seat, uses `openStageMode: true` and has a stable idempotency key
+   for its community and start time. Sessions crossing midnight UTC use a fixed-offset time zone.
+2. Checkout creates the window if needed or reads the saved window at
+   `GET /v1/communities/{handle}/bookable-events/{availabilityId}`. It matches the exact
+   start, end, capacity and price. The server sends an empty
+   `POST /v1/communities/{handle}/bookable-slots/{slotId}/book` using the returned opaque ID.
+   A conflicting edit triggers one fresh read and a retry only if the slot ID changed.
+3. Preparation returns a scheduled event and ticket definition. It grants no seat.
+   AcmeFans saves those IDs with the fan's reservation before returning a one-use viewer
+   sign-in link. Retries resume checkout for that same fan. Only TapIn checkout issues
+   the ticket. The signed fulfillment webhook starts an instant host with `openStageMode: true`.
+
 ### AcmeFans usernames
 
 AcmeFans generates a stable username from the first name only, adding a number on collision. Talent names such as `@chef_kenji_sato` are reserved.
@@ -114,6 +134,8 @@ TAPIN_API_URL=https://api.tapin.io
 1. **Request the right Developer API key permissions from TapIn staff:**
    - Scope covering future communities (`all_owned` or `all_in_universe`).
    - **Create communities** (`POST /v1/communities`).
+   - **Bookable events and slots** for the target communities, including permission to publish
+     one-seat windows, prepare checkout and issue zero-price tickets. Enable Bookable in the target environment.
    - **Sign in partner users** (`POST /v1/communities/{handle}/sign-in-links`).
    - **Trusted partner** setting (required for TapIn to accept verified emails). Without the **trusted partner** setting enabled on your API key, TapIn ignores the `email` field and creates an anonymous guest account instead.
 2. **Only send verified emails:**
@@ -126,7 +148,7 @@ TAPIN_API_URL=https://api.tapin.io
    - Treat `202` as normal progress rather than an error: show a calm waiting state, check again every 30 seconds (surviving page reloads), and reuse deterministic idempotency keys so retrying never loses or duplicates bookings or scheduled events.
 
 > **How `$0` coupons work with TapIn:**
-> TapIn enforces a `$0.50` minimum on discounted paid tickets (`COUPON_PRICE_ERROR`), and supports true `$0` interactive tickets via zero-price ticket claiming. New instant events provision only the selected price tier. Studio events can carry both tiers. A missing free ticket fails checkout safely.
+> TapIn enforces a `$0.50` minimum on discounted paid tickets. Each Bookable window has one price. `ACMEFREE` creates a genuine zero-price window so the fan can claim the ticket without Stripe. Paid tickets keep their list price and any applicable TapIn coupon. A price mismatch stops checkout before the sign-in link is issued.
 
 ---
 

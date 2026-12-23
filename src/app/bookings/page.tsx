@@ -127,7 +127,7 @@ export default async function BookingsPage({
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3.5 w-3.5" />
-                        {isInstant(slot.id) ? instantMinutes : celebrity.sessionDurationMinutes} min
+                        {isInstant(slot.id) ? instantMinutes : (Date.parse(slot.endsAt) - Date.parse(slot.startsAt)) / 60_000} min
                       </span>
                       <span>
                         Ticket price{" "}

@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { db, ensureDbReady } from "@/db";
-import { bookings, celebrities, coupons, sessionSlots, ticketSessions } from "@/db/schema";
+import { bookableWindows, bookings, celebrities, coupons, sessionSlots, ticketSessions } from "@/db/schema";
 import { auth } from "@/lib/auth";
 import { tapInUserFromSession } from "@/lib/auth-verified-email";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
@@ -12,7 +12,8 @@ import { deterministicId } from "@/lib/idempotency";
 import {
   createSignInLink,
   ensureCommunity,
-  ensureScheduledOneOnOneEvent,
+  bookAvailableSlot,
+  ensureBookableWindow,
   TapInError,
 } from "@/lib/tapin";
 
@@ -119,44 +120,35 @@ export async function POST(request: NextRequest) {
     if (slot.status !== "open" || Date.parse(slot.startsAt) <= Date.now()) return conflict();
     // A tab left open across a duration change must refresh before using a cached TapIn event.
     if (isInstant(slot.id) && Date.parse(slot.endsAt) - Date.parse(slot.startsAt) !== instantDurationMs) return conflict();
+    if (isInstant(slot.id) && !(await db.select({ id: celebrities.id }).from(celebrities)
+      .where(and(eq(celebrities.id, celebrity.id), communityIdle(celebrity.id))))[0]) return conflict();
     const community = await ensureCommunity({ handle, name: celebrity.name, description: celebrity.tagline });
     if (community.setupStatus === "pending") {
       return communitySetupPendingResponse(community.retryAfterSeconds, celebrity.name);
     }
 
-    // Only issue the selected price tier on a new private event. Never substitute
-    // a paid ticket when TapIn didn't provision the zero-price definition.
+    const [saved] = await db.select().from(bookableWindows).where(and(
+      eq(bookableWindows.slotId, slot.id), eq(bookableWindows.communityHandle, handle),
+    ));
+    // ACMEFREE chooses a zero-price window. Other coupons apply to the list price at checkout.
     const free = finalPriceCents === 0;
-    let cachedResponse: NextResponse | undefined;
-    const cachedTicket = free ? slot.tapinFreeTicketId : slot.tapinPaidTicketId;
-    if (slot.tapinScheduledEventId && cachedTicket) {
-      try {
-        cachedResponse = await checkout(slot.tapinScheduledEventId, cachedTicket, 201);
-      } catch (error) {
-        if (!(error instanceof TapInError && error.status === 404)) throw error;
-      }
-    }
-    const provisioned = cachedResponse && slot.tapinScheduledEventId ? {
-      scheduledEventId: slot.tapinScheduledEventId,
-      paidTicketId: slot.tapinPaidTicketId,
-      freeTicketId: slot.tapinFreeTicketId,
-    } : await ensureScheduledOneOnOneEvent({
-      communityHandle: handle,
-      idempotencyKey: `acmefans-${handle}-${slot.id}-${free ? "free" : "paid"}`,
-      title: slot.title, description: slot.description,
-      startTime: slot.startsAt, endTime: slot.endsAt, timezone: slot.timezone,
-      priceCents: slot.priceCents, freeOnly: free, paidOnly: !free,
-    });
-    const { scheduledEventId, paidTicketId, freeTicketId } = provisioned;
-    const ticketId = free ? freeTicketId : paidTicketId;
-    if (!scheduledEventId || !ticketId) throw new TapInError(502, "Requested ticket unavailable.");
+    // Older Studio offers included seconds. Preserve the minute shown to the fan.
+    const atMinute = (iso: string) => new Date(Math.floor(Date.parse(iso) / 60_000) * 60_000).toISOString();
+    const offer = {
+      ...slot, communityHandle: handle, priceCents: free ? 0 : slot.priceCents,
+      startsAt: atMinute(slot.startsAt), endsAt: atMinute(slot.endsAt),
+    };
+    if (Date.parse(offer.startsAt) <= Date.now()) return conflict();
+    const window = await ensureBookableWindow(offer, saved?.availabilityId);
+    const { scheduledEventId, ticketDefinitionId: ticketId } = await bookAvailableSlot(offer, window);
 
     // One transaction fences competing fans and stores correlation before the
     // one-use checkout link can leave this server. No network calls inside it.
     const reserved = await db.transaction(async tx => {
       const [claimed] = await tx.update(sessionSlots).set({
+        startsAt: offer.startsAt, endsAt: offer.endsAt,
         status: "booked", tapinScheduledEventId: scheduledEventId,
-        tapinPaidTicketId: paidTicketId, tapinFreeTicketId: freeTicketId,
+        tapinPaidTicketId: free ? null : ticketId, tapinFreeTicketId: free ? ticketId : null,
       }).where(and(
         eq(sessionSlots.id, slot.id), eq(sessionSlots.status, "open"),
         isInstant(slot.id) ? communityIdle(celebrity.id) : undefined,
@@ -164,19 +156,23 @@ export async function POST(request: NextRequest) {
         notExists(tx.select().from(bookings).where(eq(bookings.slotId, slot.id))),
       )).returning({ id: sessionSlots.id });
       if (!claimed) return false;
+      await tx.insert(bookableWindows).values({
+        slotId: slot.id, communityHandle: handle, availabilityId: window.id,
+      }).onConflictDoUpdate({ target: bookableWindows.slotId, set: { communityHandle: handle, availabilityId: window.id } });
       await tx.insert(bookings).values({
         id: bookingId, userId: session.user.id, celebrityId: celebrity.id, slotId: slot.id,
         originalPriceCents, discountCents, finalPriceCents, couponCode: appliedCoupon?.code,
         status: "pending_checkout", tapinScheduledEventId: scheduledEventId, tapinTicketId: ticketId,
       });
       await tx.insert(ticketSessions).values({
-        bookingId, communityHandle: handle, eventId: scheduledEventId, deadline: Date.parse(slot.endsAt),
+        bookingId, communityHandle: handle, eventId: scheduledEventId, deadline: Date.parse(offer.endsAt),
       });
       return true;
     });
     if (!reserved) return conflict();
-    return cachedResponse ?? await checkout(scheduledEventId, ticketId, 201);
+    return await checkout(scheduledEventId, ticketId, 201);
   } catch (error) {
+    if (error instanceof TapInError && error.status === 409) return conflict();
     const status = error instanceof TapInError ? error.status : 502;
     return NextResponse.json({ error: "Could not start checkout. Check My Sessions to resume." }, { status });
   }

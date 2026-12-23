@@ -39,7 +39,8 @@ export default async function StudioPage({
           Publish 1:1 Sessions &amp; Go Live
         </h1>
         <p className="mt-1.5 text-sm text-neutral-600">
-          Create new bookable paid 1:1 events for fans, or open the host green room directly.
+          List a 1:1 session or open the host green room. Free slots publish to TapIn now.
+          Paid slots publish at checkout so fans can apply ACMEFREE.
         </p>
       </div>
 

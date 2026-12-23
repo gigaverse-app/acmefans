@@ -29,7 +29,7 @@ export default async function SignInPage({
             Sign in to AcmeFans
           </h1>
           <p className="mt-1.5 text-sm text-neutral-600">
-            One account for booking 1:1 sessions and entering your private live video rooms.
+            One account for booking 1:1 sessions and entering your live video rooms.
           </p>
         </div>
 

@@ -189,7 +189,7 @@ export function BookingPanel({
       <div className="flex items-baseline justify-between gap-2">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-neutral-500">
-            Private {selectedSlot?.durationMinutes}-min 1:1
+            {selectedSlot?.durationMinutes}-min 1:1
           </p>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-3xl font-bold tracking-tight text-neutral-950">
@@ -235,7 +235,7 @@ export function BookingPanel({
                 <div>
                   <p className="text-sm font-semibold">{slot.instant ? "Start after checkout" : dayLabel}</p>
                   <p className={`text-xs ${isSelected ? "text-neutral-300" : "text-neutral-500"}`}>
-                    {slot.instant ? "Prerecorded host" : timeLabel} · {slot.durationMinutes} min private video
+                    {slot.instant ? "Prerecorded host" : timeLabel} · {slot.durationMinutes} min video
                   </p>
                 </div>
                 <span

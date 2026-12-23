@@ -48,14 +48,14 @@ export default async function HomePage() {
       <section className="mb-12 max-w-3xl">
         <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-3.5 py-1 text-xs font-medium text-neutral-700 shadow-xs">
           <span className="h-2 w-2 rounded-full bg-emerald-500" />
-          Private 1:1 live video sessions · Instant access
+          1:1 live video sessions · Instant access
         </div>
         <h1 className="text-4xl font-semibold tracking-tight text-neutral-950 sm:text-5xl leading-[1.08]">
           Meet your favorite celebrities,{" "}
           <span className="text-neutral-500">live one-on-one.</span>
         </h1>
         <p className="mt-4 text-base text-neutral-600 sm:text-lg leading-relaxed">
-          Try a {instantMinutes}-minute instant demo with a prerecorded host or book a 15- or 20-minute private
+          Try a {instantMinutes}-minute instant demo with a prerecorded host or book a 15- or 20-minute
           session for later. For an instant demo, claim your ticket and select Join Live.
         </p>
 
@@ -66,7 +66,7 @@ export default async function HomePage() {
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Video className="h-4 w-4 text-neutral-900" />
-            1-click private HD video room
+            1-click HD video room
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Sparkles className="h-4 w-4 text-neutral-900" />

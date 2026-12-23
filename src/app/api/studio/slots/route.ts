@@ -1,14 +1,14 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gt, lt, ne } from "drizzle-orm";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 
 import { db, ensureDbReady } from "@/db";
-import { celebrities, sessionSlots } from "@/db/schema";
+import { bookableWindows, celebrities, sessionSlots } from "@/db/schema";
 import { canUseStudio } from "@/lib/studio-access";
 import { auth } from "@/lib/auth";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
 import { deterministicId } from "@/lib/idempotency";
-import { ensureCommunity, ensureScheduledOneOnOneEvent, TapInError } from "@/lib/tapin";
+import { checkBookableTime, ensureCommunity, ensureBookableWindow, TapInError } from "@/lib/tapin";
 
 // Creating a community can take about 10 seconds before the calls that follow it.
 export const maxDuration = 60;
@@ -54,7 +54,10 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Celebrity not found." }, { status: 404 });
   }
 
-  const start = new Date(parsed.data.startsAt);
+  const start = new Date(Math.ceil(Date.parse(parsed.data.startsAt) / 60_000) * 60_000);
+  if (start.getTime() <= Date.now()) {
+    return NextResponse.json({ error: "Choose a future time." }, { status: 400 });
+  }
   const end = new Date(start.getTime() + parsed.data.durationMinutes * 60 * 1000);
   const priceCents = Math.round(parsed.data.priceDollars * 100);
   const idempotencyKey =
@@ -78,11 +81,20 @@ export async function POST(request: NextRequest) {
     }
   }
 
-  let tapinScheduledEventId: string;
-  let tapinPaidTicketId: string | null;
-  let tapinFreeTicketId: string | null;
+  const offer = {
+    communityHandle: celebrity.tapinCommunityHandle,
+    title: parsed.data.title,
+    description: parsed.data.description || `${parsed.data.durationMinutes}-minute 1:1 session with ${celebrity.name}.`,
+    startsAt: start.toISOString(), endsAt: end.toISOString(), priceCents,
+  };
+  // Include paid offers that have no TapIn window yet. Recheck under the write
+  // transaction so simultaneous Studio submissions cannot list the same time twice.
+  const overlaps = and(eq(sessionSlots.celebrityId, celebrity.id), ne(sessionSlots.id, slotId),
+    lt(sessionSlots.startsAt, offer.endsAt), gt(sessionSlots.endsAt, offer.startsAt));
+  const conflict = new TapInError(409, "This time overlaps an existing AcmeFans session.");
 
   try {
+    if ((await db.select({ id: sessionSlots.id }).from(sessionSlots).where(overlaps).limit(1)).length) throw conflict;
     const community = await ensureCommunity({
       handle: celebrity.tapinCommunityHandle,
       name: celebrity.name,
@@ -92,44 +104,25 @@ export async function POST(request: NextRequest) {
       return communitySetupPendingResponse(community.retryAfterSeconds, celebrity.name);
     }
 
-    const provisioned = await ensureScheduledOneOnOneEvent({
-      communityHandle: celebrity.tapinCommunityHandle,
-      idempotencyKey: `acmefans-slot-${slotId}`,
-      title: parsed.data.title,
-      description: parsed.data.description || `1:1 live session with ${celebrity.name}`,
-      startTime: start.toISOString(),
-      endTime: end.toISOString(),
-      timezone: "America/New_York",
-      priceCents,
-      freeOnly: priceCents === 0,
+    // Each availability has one price. Publish free slots now. For a paid listing
+    // wait for the fan's coupon selection instead of creating two overlapping windows.
+    const window = priceCents === 0 ? await ensureBookableWindow(offer) : undefined;
+    if (!window) await checkBookableTime(offer);
+    await db.transaction(async tx => {
+      if ((await tx.select({ id: sessionSlots.id }).from(sessionSlots).where(overlaps).limit(1)).length) throw conflict;
+      await tx.insert(sessionSlots).values({
+        id: slotId, celebrityId: celebrity.id, title: offer.title, description: offer.description,
+        startsAt: offer.startsAt, endsAt: offer.endsAt, priceCents,
+      }).onConflictDoNothing();
+      if (window) await tx.insert(bookableWindows).values({
+        slotId, communityHandle: offer.communityHandle, availabilityId: window.id,
+      }).onConflictDoNothing();
     });
-    tapinScheduledEventId = provisioned.scheduledEventId;
-    tapinPaidTicketId = provisioned.paidTicketId;
-    tapinFreeTicketId = provisioned.freeTicketId;
   } catch (error) {
     const message = error instanceof TapInError ? error.message : "Could not schedule live session.";
     const status = error instanceof TapInError && error.status >= 400 && error.status < 600 ? error.status : 502;
     return NextResponse.json({ error: message }, { status });
   }
-
-  await db
-    .insert(sessionSlots)
-    .values({
-      id: slotId,
-      celebrityId: celebrity.id,
-      title: parsed.data.title,
-      description: parsed.data.description || `${parsed.data.durationMinutes}-minute 1:1 session with ${celebrity.name}.`,
-      startsAt: start.toISOString(),
-      endsAt: end.toISOString(),
-      timezone: "America/New_York",
-      priceCents,
-      status: "open",
-      tapinScheduledEventId,
-      tapinPaidTicketId,
-      tapinFreeTicketId,
-    })
-    .onConflictDoNothing();
-
   return NextResponse.json(
     { id: slotId, celebritySlug: celebrity.slug },
     { status: 201, headers: { "Cache-Control": "no-store" } },

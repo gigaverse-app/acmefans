@@ -109,6 +109,12 @@ async function bootstrapDatabase(): Promise<void> {
       "created_at" integer NOT NULL DEFAULT (unixepoch() * 1000)
     );
 
+    CREATE TABLE IF NOT EXISTS bookable_windows (
+      slot_id text PRIMARY KEY NOT NULL REFERENCES session_slots(id) ON DELETE CASCADE,
+      community_handle text NOT NULL,
+      availability_id text NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS "coupons" (
       "code" text PRIMARY KEY NOT NULL,
       "description" text NOT NULL,
