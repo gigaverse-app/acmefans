@@ -6,7 +6,7 @@ import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities, coupons, sessionSlots, ticketSessions } from "@/db/schema";
 import { auth } from "@/lib/auth";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
-import { bookingViewer, communityIdle, isInstant } from "@/lib/offers";
+import { bookingViewer, communityIdle, instantDurationMs, isInstant } from "@/lib/offers";
 import { deterministicId } from "@/lib/idempotency";
 import {
   createSignInLink,
@@ -116,6 +116,8 @@ export async function POST(request: NextRequest) {
     }
 
     if (slot.status !== "open" || Date.parse(slot.startsAt) <= Date.now()) return conflict();
+    // A tab left open across a duration change must refresh before using a cached TapIn event.
+    if (isInstant(slot.id) && Date.parse(slot.endsAt) - Date.parse(slot.startsAt) !== instantDurationMs) return conflict();
     const community = await ensureCommunity({ handle, name: celebrity.name, description: celebrity.tagline });
     if (community.setupStatus === "pending") {
       return communitySetupPendingResponse(community.retryAfterSeconds, celebrity.name);

@@ -3,7 +3,7 @@ import { ShieldCheck, Sparkles, Video } from "lucide-react";
 
 import { MarketplaceGrid, type MarketplaceCelebrity } from "@/components/MarketplaceGrid";
 import { db, ensureDbReady } from "@/db";
-import { availableSlots, isInstant } from "@/lib/offers";
+import { availableSlots, instantMinutes, isInstant } from "@/lib/offers";
 import { celebrities } from "@/db/schema";
 
 export const dynamic = "force-dynamic";
@@ -35,7 +35,7 @@ export default async function HomePage() {
       location: celeb.location,
       rating: celeb.rating,
       reviewCount: celeb.reviewCount,
-      sessionDurationMinutes: celeb.sessionDurationMinutes,
+      sessionDurationMinutes: instant.has(celeb.id) ? instantMinutes : celeb.sessionDurationMinutes,
       priceCents: celeb.priceCents,
       isLiveNow: celeb.isLiveNow,
       busy: celeb.isLiveNow && !instant.has(celeb.id),
@@ -55,8 +55,8 @@ export default async function HomePage() {
           <span className="text-neutral-500">live one-on-one.</span>
         </h1>
         <p className="mt-4 text-base text-neutral-600 sm:text-lg leading-relaxed">
-          Book a private 15- or 20-minute video session with Grammy-nominated artists, champions, chefs,
-          and creators. Claim your ticket, then return to this tab to join your private room. Instant demos use a prerecorded host.
+          Try a {instantMinutes}-minute instant demo with a prerecorded host or book a 15- or 20-minute private
+          session for later. Claim your ticket, then return to this tab to join your room.
         </p>
 
         <div className="mt-6 flex flex-wrap gap-5 text-xs font-medium text-neutral-600">

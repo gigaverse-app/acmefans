@@ -5,7 +5,7 @@ import { z } from "zod";
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities, ticketSessions } from "@/db/schema";
 import { reconcile } from "@/lib/broadcast";
-import { isInstant } from "@/lib/offers";
+import { instantDurationMs, isInstant } from "@/lib/offers";
 
 export const maxDuration = 60;
 const identifier = z.string().min(1);
@@ -39,7 +39,7 @@ export async function POST(request: Request) {
     await ensureDbReady();
     // The purchase ID is distinct from the definition selected at checkout.
     // Bind both to the original event and exact SSO buyer, never an email or a slot time.
-    const [row] = await db.select({ ticket: ticketSessions, booking: bookings, minutes: celebrities.sessionDurationMinutes })
+    const [row] = await db.select({ ticket: ticketSessions, booking: bookings })
       .from(ticketSessions).innerJoin(bookings, eq(bookings.id, ticketSessions.bookingId))
       .innerJoin(celebrities, eq(celebrities.id, bookings.celebrityId))
       .where(and(
@@ -48,16 +48,18 @@ export async function POST(request: Request) {
         eq(bookings.tapinTicketId, ticketDefinitionId), eq(bookings.userId, purchaserExternalId),
       ));
     if (!row) return reply();
-    const { ticket, booking, minutes } = row;
+    const { ticket, booking } = row;
     if (ticket.purchaseId && ticket.purchaseId !== ticketId) return reply();
     if (ticket.phase === "pending") {
       const instant = isInstant(booking.slotId);
       await db.transaction(async tx => {
+        // Only the first verified fulfillment starts the timer. Retries reuse its deadline.
+        const now = Date.now();
         const [won] = await tx.update(ticketSessions).set({
           purchaseId: ticketId, phase: instant ? "queued" : "scheduled",
-          deadline: instant ? Date.now() + minutes * 60_000 : ticket.deadline,
+          deadline: instant ? now + instantDurationMs : ticket.deadline,
         }).where(and(eq(ticketSessions.bookingId, booking.id), isNull(ticketSessions.purchaseId),
-          eq(ticketSessions.phase, "pending"), gt(ticketSessions.deadline, Date.now()))).returning();
+          eq(ticketSessions.phase, "pending"), gt(ticketSessions.deadline, now))).returning();
         if (won) await tx.update(bookings).set({ status: "confirmed" }).where(eq(bookings.id, booking.id));
       });
     }

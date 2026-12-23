@@ -18,6 +18,7 @@ import { formatSlotTime, formatUsd } from "@/lib/format";
 
 export interface BookableSlotOption {
   instant: boolean;
+  durationMinutes: number;
   id: string;
   title: string;
   startsAt: string;
@@ -35,7 +36,6 @@ interface PendingBookingPayload {
 interface BookingPanelProps {
   celebrityName: string;
   celebritySlug: string;
-  durationMinutes: number;
   slots: BookableSlotOption[];
   isSignedIn: boolean;
 }
@@ -43,7 +43,6 @@ interface BookingPanelProps {
 export function BookingPanel({
   celebrityName,
   celebritySlug,
-  durationMinutes,
   slots,
   isSignedIn,
 }: BookingPanelProps) {
@@ -199,7 +198,7 @@ export function BookingPanel({
       <div className="flex items-baseline justify-between gap-2">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-neutral-500">
-            Private {durationMinutes}-min 1:1
+            Private {selectedSlot?.durationMinutes}-min 1:1
           </p>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-3xl font-bold tracking-tight text-neutral-950">
@@ -245,7 +244,7 @@ export function BookingPanel({
                 <div>
                   <p className="text-sm font-semibold">{slot.instant ? "Start after checkout" : dayLabel}</p>
                   <p className={`text-xs ${isSelected ? "text-neutral-300" : "text-neutral-500"}`}>
-                    {slot.instant ? "Prerecorded host" : timeLabel} · {durationMinutes} min private video
+                    {slot.instant ? "Prerecorded host" : timeLabel} · {slot.durationMinutes} min private video
                   </p>
                 </div>
                 <span
@@ -392,7 +391,7 @@ export function BookingPanel({
       <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs text-neutral-500">
         <Lock className="h-3.5 w-3.5" />
         {selectedSlot?.instant
-          ? "Demo with a prerecorded host. Your room starts after checkout."
+          ? `Prerecorded host. Your ${selectedSlot.durationMinutes} minutes start when your ticket is confirmed.`
           : "No extra account required."}
       </p>
 

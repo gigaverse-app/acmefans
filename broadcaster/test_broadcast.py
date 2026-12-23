@@ -12,6 +12,41 @@ import broadcast
 
 
 class WorkerTest(unittest.TestCase):
+    def test_only_the_last_viewer_leaving_starts_the_grace_period(self):
+        room = MagicMock()
+        events = {}
+        room.on.side_effect = lambda name, handler: events.update({name: handler})
+        viewer = Mock(kind=broadcast.rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD)
+        recorder = Mock(kind=broadcast.rtc.ParticipantKind.PARTICIPANT_KIND_EGRESS)
+        room.remote_participants = {"recorder": recorder}
+        with patch("broadcast.time.monotonic", return_value=0) as clock:
+            left = broadcast.watch_fan_departure(room)
+            events["participant_disconnected"](recorder)
+            clock.return_value = 30
+            self.assertFalse(left())
+            events["participant_disconnected"](viewer)
+            clock.return_value = 39
+            self.assertFalse(left())
+            events["participant_connected"](viewer)
+            clock.return_value = 45
+            self.assertFalse(left())
+            room.remote_participants["other"] = viewer
+            events["participant_disconnected"](viewer)
+            clock.return_value = 60
+            self.assertFalse(left())
+            del room.remote_participants["other"]
+            events["participant_disconnected"](viewer)
+            clock.return_value = 70
+            self.assertTrue(left())
+
+    @patch.dict(os.environ, DEADLINE_MS="1", DURATION_SECONDS="300")
+    @patch("broadcast.callback")
+    @patch("broadcast.fetch_sample")
+    def test_late_worker_ends_without_loading_the_clip(self, fetch, notify):
+        asyncio.run(broadcast.main())
+        fetch.assert_not_called()
+        notify.assert_called_once_with("ended")
+
     def test_snapshot_media_uses_only_the_bundled_clip(self):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "host.mp4"
@@ -51,7 +86,9 @@ class WorkerTest(unittest.TestCase):
                 },
             )
 
-    @patch.dict(os.environ, MEDIA_URL="http://example.invalid/clip")
+    @patch.dict(
+        os.environ, MEDIA_URL="http://example.invalid/clip", DEADLINE_MS="4102444800000"
+    )
     @patch("broadcast.callback")
     def test_media_error_only_signals_failure(self, ack):
         with self.assertRaisesRegex(ValueError, "HTTPS"):

@@ -6,7 +6,7 @@ import { redirect } from "next/navigation";
 import { SessionActions } from "@/components/SessionActions";
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities, sessionSlots, ticketSessions } from "@/db/schema";
-import { isInstant } from "@/lib/offers";
+import { instantMinutes, isInstant } from "@/lib/offers";
 import { auth } from "@/lib/auth";
 import { formatSlotTime, formatUsd } from "@/lib/format";
 
@@ -127,7 +127,7 @@ export default async function BookingsPage({
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3.5 w-3.5" />
-                        {celebrity.sessionDurationMinutes} min
+                        {isInstant(slot.id) ? instantMinutes : celebrity.sessionDurationMinutes} min
                       </span>
                       <span>
                         Ticket price{" "}

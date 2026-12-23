@@ -5,7 +5,7 @@ import { notFound } from "next/navigation";
 
 import { BookingPanel } from "@/components/BookingPanel";
 import { db, ensureDbReady } from "@/db";
-import { isInstant, availableSlots } from "@/lib/offers";
+import { isInstant, availableSlots, instantMinutes } from "@/lib/offers";
 import { celebrities } from "@/db/schema";
 import type { CelebrityReview } from "@/db/seed-data";
 import { auth } from "@/lib/auth";
@@ -25,7 +25,8 @@ export default async function TalentDetailPage({
 
   const slots = await availableSlots(celeb.id);
 
-  const busy = celeb.isLiveNow && !slots.some(slot => isInstant(slot.id));
+  const hasInstant = slots.some(slot => isInstant(slot.id));
+  const busy = celeb.isLiveNow && !hasInstant;
   const session = await auth();
   const topics = JSON.parse(celeb.topicsJson || "[]") as string[];
   const reviews = JSON.parse(celeb.reviewsJson || "[]") as CelebrityReview[];
@@ -78,7 +79,7 @@ export default async function TalentDetailPage({
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5 text-neutral-400" />
-                  {celeb.sessionDurationMinutes} min · 1:1 video
+                  {hasInstant ? `${instantMinutes} min instant · ${celeb.sessionDurationMinutes} min scheduled` : `${celeb.sessionDurationMinutes} min · 1:1 video`}
                 </span>
               </div>
             </div>
@@ -169,10 +170,10 @@ export default async function TalentDetailPage({
           {slots.length > 0 && <BookingPanel
             celebrityName={celeb.name}
             celebritySlug={celeb.slug}
-            durationMinutes={celeb.sessionDurationMinutes}
             slots={slots.map((s) => ({
               id: s.id,
               instant: isInstant(s.id),
+              durationMinutes: isInstant(s.id) ? instantMinutes : celeb.sessionDurationMinutes,
               title: s.title,
               startsAt: s.startsAt,
               endsAt: s.endsAt,

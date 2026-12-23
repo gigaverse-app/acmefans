@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { APIError, Sandbox } from "@vercel/sandbox";
 import { and, eq, gt, inArray, lte, or } from "drizzle-orm";
+import { after } from "next/server";
 import { db } from "@/db";
 import { bookings, celebrities, ticketSessions as jobs, type TicketSession } from "@/db/schema";
 import { endBroadcast, startBroadcast } from "@/lib/tapin";
@@ -91,6 +92,7 @@ export async function reconcile(bookingId: string) {
     env: {
       LIVEKIT_URL: room.livekitUrl, LIVEKIT_TOKEN: room.token,
       ROOM_ID: room.roomId, SCHEDULED_EVENT_ID: claim.eventId,
+      DEADLINE_MS: String(launch.deadline),
       DURATION_SECONDS: String(Math.ceil((launch.deadline - Date.now()) / 1000)),
       MEDIA_URL: process.env.ACME_BROADCAST_MEDIA_URL || sample,
       CALLBACK_URL: new URL(`/api/broadcast/${bookingId}/callback`, origin).href,
@@ -118,6 +120,9 @@ export async function workerCallback(bookingId: string, token: string, data: {
     .where(and(attempt, inArray(jobs.phase, ["starting", "live", "ending"]))).returning();
   if (closing) {
     await closeRoom(closing);
+    // Let the detached worker receive its acknowledgment before stopping its VM.
+    const name = closing.sandbox;
+    if (name) after(() => stopSandbox(name));
     return true;
   }
   return !!(await db.select().from(jobs).where(and(attempt,

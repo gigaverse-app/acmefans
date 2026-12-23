@@ -66,6 +66,8 @@ test("fans cannot mint a studio host SSO link", async () => {
 
 const workers: Array<{ env: Record<string, string>; detached: boolean; args: string[] }> = [];
 const stopped: string[] = [];
+const onResponse: Array<() => Promise<void>> = [];
+mock.module("next/server", () => ({ NextRequest, after: (task: () => Promise<void>) => onResponse.push(task) }));
 let interruptLaunch = false;
 let failStop = false;
 mock.module("@vercel/sandbox", () => ({ APIError: class extends Error {}, Sandbox: {
@@ -120,7 +122,26 @@ test("concurrent refreshes offer one near-term session per live profile and rota
     const next = restored.filter(s => s.celebrityId === celeb.id && isInstant(s.id));
     expect(next).toHaveLength(1);
     expect(Date.parse(next[0].startsAt)).toBeLessThanOrEqual(now + 900_000);
+    expect(Date.parse(next[0].endsAt) - Date.parse(next[0].startsAt)).toBe(300_000);
   }
+});
+
+test("refresh retires unclaimed longer instant offers without changing scheduled inventory", async () => {
+  const now = Date.now();
+  const slots = await availableSlots(talent.id, now);
+  const old = slots.find(s => isInstant(s.id))!;
+  const scheduled = slots.filter(s => !isInstant(s.id));
+  expect(scheduled.length).toBeGreaterThan(0);
+  await db.update(sessionSlots).set({
+    endsAt: new Date(Date.parse(old.startsAt) + 20 * 60_000).toISOString(),
+    tapinScheduledEventId: "legacy", tapinFreeTicketId: "legacy-option",
+  }).where(eq(sessionSlots.id, old.id));
+  expect((await book(request(old.id))).status).toBe(409);
+  const updated = await availableSlots(talent.id, now);
+  expect(updated.filter(s => !isInstant(s.id))).toEqual(scheduled);
+  const [instant] = updated.filter(s => isInstant(s.id));
+  expect(Date.parse(instant.endsAt) - Date.parse(instant.startsAt)).toBe(300_000);
+  expect(instant.tapinScheduledEventId).toBeNull();
 });
 
 test("ACMEFREE requires a zero-price definition even when a paid ticket exists", async () => {
@@ -178,19 +199,26 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   expect(workers).toHaveLength(0);
 
   interruptLaunch = true;
+  const received = Date.now();
   expect((await deliver()).status).toBe(503);
+  const [{ deadline }] = await db.select().from(ticketSessions);
+  expect(deadline).toBeGreaterThanOrEqual(received + 300_000);
+  expect(deadline).toBeLessThanOrEqual(Date.now() + 300_000);
   expect((await db.select().from(bookings))[0].status).toBe("confirmed");
   expect(workers).toHaveLength(1);
   expect(await busy()).toBe(false);
   interruptLaunch = false;
   await db.update(ticketSessions).set({ leaseUntil: 0 });
   await Promise.all([deliver(), deliver(), poll(new Request("https://acme.invalid"), context)]);
+  expect((await db.select().from(ticketSessions))[0].deadline).toBe(deadline);
   expect(stopped).toEqual(["sandbox-0"]);
   expect(workers).toHaveLength(2);
   const { env, args, detached } = workers[1];
   expect(detached).toBe(true);
   expect(args).toEqual(["/vercel/sandbox/broadcast.py"]);
   expect(env.LIVEKIT_TOKEN).toBe("short");
+  expect(Number(env.DURATION_SECONDS)).toBeLessThanOrEqual(300);
+  expect(env.DEADLINE_MS).toBe(String(deadline));
   expect(env.TAPIN_API_KEY).toBeUndefined();
   expect((await report("ready", workers[0].env.CALLBACK_TOKEN)).status).toBe(403);
   expect((await report("ready", env.CALLBACK_TOKEN, "wrong")).status).toBe(403);
@@ -208,6 +236,9 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   }
   expect((await report("ended", env.CALLBACK_TOKEN)).status).toBe(204);
   expect((await report("ended", env.CALLBACK_TOKEN)).status).toBe(204);
+  expect(onResponse).toHaveLength(1);
+  await onResponse[0]();
+  expect(stopped).toEqual(["sandbox-0", "sandbox-1"]);
   expect((await report("ready", env.CALLBACK_TOKEN)).status).toBe(403);
   await deliver();
   expect(workers).toHaveLength(2);
@@ -258,4 +289,16 @@ test("a stale pre-provisioned event is repaired before checkout, without replaci
   expect((await book(request(slot.id))).status).toBe(201);
   expect(links.at(-1)).toMatchObject({ scheduledEventId: event, ticketId: ticket });
   expect((await db.select().from(bookings))[0].tapinScheduledEventId).toBe(event);
+});
+
+test("a scheduled ticket keeps its own end time and never launches an instant host", async () => {
+  await db.delete(bookings);
+  const slot = (await availableSlots(talent.id)).find(s => !isInstant(s.id))!;
+  const before = workers.length;
+  expect((await book(request(slot.id))).status).toBe(201);
+  expect((await deliver()).status).toBe(204);
+  expect((await db.select().from(ticketSessions))[0]).toMatchObject({
+    phase: "scheduled", deadline: Date.parse(slot.endsAt),
+  });
+  expect(workers).toHaveLength(before);
 });

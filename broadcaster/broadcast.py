@@ -67,16 +67,43 @@ def fetch_sample(url: str, dest: Path) -> None:
             output.write(chunk)
 
 
+def watch_fan_departure(room: rtc.Room) -> Callable[[], bool]:
+    """The only remote human admitted to a private broadcast is the ticket holder."""
+    viewer = rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
+    end_at = float("inf")
+
+    def disconnected(peer: rtc.RemoteParticipant) -> None:
+        nonlocal end_at
+        if peer.kind == viewer:
+            end_at = time.monotonic() + 10
+
+    def connected(peer: rtc.RemoteParticipant) -> None:
+        nonlocal end_at
+        if peer.kind == viewer:
+            end_at = float("inf")
+
+    def left() -> bool:
+        return time.monotonic() >= end_at and not any(
+            peer.kind == viewer for peer in room.remote_participants.values()
+        )
+
+    room.on("participant_connected", connected)
+    room.on("participant_disconnected", disconnected)
+    return left
+
+
 async def broadcast(
     url: str,
     token: str,
     sid: str,
     path: Path,
-    duration: int,
+    duration: float,
     on_ready: Callable[[], None],
 ) -> None:
     """Use the same LiveKit camera + microphone model as gv scenario hold."""
     room = rtc.Room()
+    fan_left = watch_fan_departure(room)
+    stop_at = time.monotonic() + duration
     async with AsyncExitStack() as stack:
         clip = stack.enter_context(
             av.open(str(path), format="mp4", options={"protocol_whitelist": "file"})
@@ -111,7 +138,6 @@ async def broadcast(
             )
         sync = rtc.AVSynchronizer(audio_source=audio, video_source=video, video_fps=fps)
         stack.push_async_callback(sync.aclose)
-        started = time.monotonic()
         ready: asyncio.Task[None] | None = None
 
         # Finish any in-flight ready request before sending a terminal callback.
@@ -120,10 +146,12 @@ async def broadcast(
                 await asyncio.shield(ready)
 
         stack.push_async_callback(finish_ready)
-        while time.monotonic() - started < duration:
+        while time.monotonic() < stop_at:
             resampler = av.AudioResampler(format="s16", layout="mono", rate=RATE)
             pictures = samples = 0
             for frame in clip.decode(video=0, audio=0):
+                if fan_left() or time.monotonic() >= stop_at:
+                    return
                 if not room.isconnected():
                     raise ConnectionError("Host disconnected")
                 if isinstance(frame, av.VideoFrame):
@@ -148,8 +176,6 @@ async def broadcast(
                     ready = asyncio.create_task(asyncio.to_thread(on_ready))
                 if ready is not None and ready.done():
                     ready.result()
-                if time.monotonic() - started >= duration:
-                    break
             if not pictures or not samples:
                 raise ValueError("Empty media track")
             clip.seek(0)
@@ -162,12 +188,20 @@ async def main() -> None:
 
     status = "failed"
     try:
+        deadline = int(os.environ["DEADLINE_MS"]) / 1000
+        if deadline <= time.time():
+            status = "ended"
+            return
         with tempfile.TemporaryDirectory() as folder:
             media = Path(folder) / "clip.mp4"
             await asyncio.to_thread(fetch_sample, os.environ["MEDIA_URL"], media)
-            duration = int(os.environ["DURATION_SECONDS"])
-            if not 1 <= duration <= 1800:
-                raise ValueError("Invalid duration")
+            # Charge setup time to the original booking even across worker retries.
+            duration = min(
+                deadline - time.time(), int(os.environ["DURATION_SECONDS"]), 300
+            )
+            if duration <= 0:
+                status = "ended"
+                return
             async with asyncio.timeout(duration + 45):
                 await broadcast(
                     os.environ["LIVEKIT_URL"],
