@@ -44,6 +44,8 @@ AcmeFans generates a stable username from the first name only, adding a number o
 
 A trusted partner can request a username for a new full account. Existing identities keep their account type and handle. Provision each fictional host once by redeeming a trusted host sign-in link with a verified address controlled by the operator, the preferred username and the ID returned by `talentExternalId`. Studio and broadcast then reuse that ID. The legacy demo guests stay separate.
 
+Use `acmefans_fan_<user ID>` for verified fans at checkout, room entry and webhook matching. In the dev demo, bare user IDs were linked to guests before trusted sign-in was enabled. Changing the ID starts a separate TapIn sign-in and preserves AcmeFans booking history. It does not transfer old tickets. Keep this ID stable across visits. Before changing an existing integration, check for full accounts and outstanding tickets linked to its current IDs.
+
 ## Server configuration
 
 Use separate Turso databases and webhook endpoints for each environment. Keep credentials out of browser code, checkout URLs, command arguments and logs.

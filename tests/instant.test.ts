@@ -129,7 +129,7 @@ const { GET: enter } = await import("@/app/api/bookings/[bookingId]/join/route")
 const { POST: poll } = await import("@/app/api/bookings/[bookingId]/status/route");
 
 const fulfillment = {
-  communityHandle: handle, scheduledEventId: event, purchaserExternalId: user.id,
+  communityHandle: handle, scheduledEventId: event, purchaserExternalId: "acmefans_fan_buyer",
   ticketDefinitionId: ticket, ticketId: "purchase-1",
 };
 function deliver(fields = {}, tamper = false, time = new Date()) {
@@ -212,7 +212,7 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
     body: JSON.stringify({ status, scheduledEventId: event, roomId }),
   }), context);
   expect(links[0]).toMatchObject({ role: "viewer", scheduledEventId: event, ticketId: ticket });
-  expect(links[0]).toHaveProperty("user.id", user.id);
+  expect(links[0]).toHaveProperty("user.id", fulfillment.purchaserExternalId);
   expect(links[0]).toHaveProperty("user.email", user.email);
   expect((await book(request(slot.id))).status).toBe(200);
   expect((await book(request(slot.id, "competitor"))).status).toBe(409);
@@ -227,17 +227,19 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   expect(Date.parse(held!.startsAt)).toBeGreaterThanOrEqual(Date.parse(slot.endsAt));
   const resume = () => enter(new NextRequest("https://acme.invalid/join?mode=checkout"), context);
   expect((await resume()).headers.get("location")).toContain("checkout.invalid");
+  const originalId = user.id;
   user.id = "different-buyer";
   try {
     expect((await resume()).headers.get("location")).toContain("/bookings");
-  } finally { user.id = fulfillment.purchaserExternalId; }
+  } finally { user.id = originalId; }
   expect((await db.select().from(sessionSlots).where(eq(sessionSlots.id, slot.id)))[0]).toMatchObject({
     startsAt: slot.startsAt, tapinScheduledEventId: event, status: "booked",
   });
 
   expect((await deliver({}, true)).status).toBe(401);
   expect((await deliver({}, false, new Date(0))).status).toBe(401);
-  for (const fields of [{ purchaserExternalId: "other" }, { ticketDefinitionId: null },
+  for (const fields of [{ purchaserExternalId: user.id }, { purchaserExternalId: "acmefans_fan_other" },
+    { ticketDefinitionId: null },
     { communityHandle: "other" }, { scheduledEventId: "other" }, { ticketDefinitionId: "paid" }]) {
     expect((await deliver(fields)).status).toBe(204);
   }
@@ -279,7 +281,7 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   expect(links.at(-1)).toMatchObject({ role: "viewer" });
   expect(broadcasts[0]).toEqual({ openStageMode: true, host: { id: `acmefans_talent_${talent.id}`, firstName: talent.name } });
   for (const link of links) {
-    expect(link).toHaveProperty("user.id", user.id);
+    expect(link).toHaveProperty("user.id", fulfillment.purchaserExternalId);
     expect(link).toHaveProperty("user.username", user.username);
     expect(link).toHaveProperty("user.email", user.email);
   }

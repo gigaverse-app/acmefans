@@ -19,8 +19,8 @@ export interface TapInSignInUserInput {
   id: string;
   username?: string;
   name: string;
-  email?: string;
-  emailVerified: boolean;
+  email: string;
+  emailVerified: true;
 }
 
 export function normalizeEmail(raw: string | null | undefined): string | undefined {
@@ -73,20 +73,23 @@ export function resolveJwtEmailVerified(params: {
   return params.previous === true;
 }
 
-/**
- * Convert an authenticated AcmeFans session user into the user input for TapIn's
- * `createSignInLink`. Only carries `email` when the session marked it verified by Google.
- */
+// Bare user IDs were bound to demo guests. TapIn preserves an existing binding
+// even when a trusted partner later sends a verified email.
+export function fanExternalId(userId: string) {
+  return `acmefans_fan_${userId}`;
+}
+
 export function tapInUserFromSession(user: TapInSessionUserLike): TapInSignInUserInput {
   const verifiedEmail = user.emailIsVerified === true ? normalizeEmail(user.email) : undefined;
+  if (!verifiedEmail) throw new Error("TapIn sign-in requires a verified email");
   // Everyone in the room sees this name, so never fall back to the email address.
   const name = user.name?.trim() || "AcmeFan";
 
   return {
-    id: user.id,
+    id: fanExternalId(user.id),
     name,
     ...(user.username ? { username: user.username } : {}),
-    ...(verifiedEmail ? { email: verifiedEmail } : {}),
-    emailVerified: Boolean(verifiedEmail),
+    email: verifiedEmail,
+    emailVerified: true,
   };
 }

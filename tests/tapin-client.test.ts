@@ -478,7 +478,7 @@ describe("Verified Google email and idempotency helpers", () => {
       emailIsVerified: true,
     });
     assert.deepEqual(fan, {
-      id: "u1",
+      id: "acmefans_fan_u1",
       name: "Ava Fan",
       email: "ava@example.com",
       emailVerified: true,
@@ -493,17 +493,12 @@ describe("Verified Google email and idempotency helpers", () => {
     });
     assert.equal(unnamed.name, "AcmeFan");
 
-    const demoFan = tapInUserFromSession({
+    assert.throws(() => tapInUserFromSession({
       id: "u2",
       name: "Demo Fan",
       email: "demo@acmefans.demo",
       emailIsVerified: false,
-    });
-    assert.deepEqual(demoFan, {
-      id: "u2",
-      name: "Demo Fan",
-      emailVerified: false,
-    });
+    }), /verified email/i);
   });
 
   test("generates stable deterministic IDs and recognizes pending setup payloads", () => {

@@ -4,6 +4,7 @@ import { z } from "zod";
 
 import { db, ensureDbReady } from "@/db";
 import { bookings, celebrities, ticketSessions, users } from "@/db/schema";
+import { fanExternalId } from "@/lib/auth-verified-email";
 import { reconcile } from "@/lib/broadcast";
 import { instantDurationMs, isInstant } from "@/lib/offers";
 
@@ -48,10 +49,11 @@ export async function POST(request: Request) {
         eq(ticketSessions.communityHandle, communityHandle), eq(celebrities.tapinCommunityHandle, communityHandle),
         eq(ticketSessions.eventId, scheduledEventId), eq(bookings.tapinScheduledEventId, scheduledEventId),
         eq(bookings.tapinTicketId, ticketDefinitionId),
-        purchaserExternalId === null ? isNotNull(users.emailVerified) : eq(bookings.userId, purchaserExternalId),
+        isNotNull(users.emailVerified),
       ));
     if (!row) return reply();
     const { ticket, booking } = row;
+    if (purchaserExternalId !== null && purchaserExternalId !== fanExternalId(booking.userId)) return reply();
     if (ticket.purchaseId && ticket.purchaseId !== ticketId) return reply();
     if (ticket.phase === "pending") {
       const instant = isInstant(booking.slotId);
