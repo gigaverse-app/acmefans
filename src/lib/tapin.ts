@@ -153,10 +153,28 @@ async function tapinRequest<T>(
   return data;
 }
 
+/** One of the communities this API key can use, or undefined when the handle belongs to someone else. */
+async function findOwnCommunity(handle: string): Promise<TapInCommunityApiBody | undefined> {
+  let cursor: string | null | undefined;
+  do {
+    const query = cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : "?limit=100";
+    const page = await tapinRequest<{ items: TapInCommunityApiBody[]; nextCursor?: string | null }>(
+      "GET",
+      `/v1/communities${query}`,
+    );
+    const match = page.items.find((c) => c.handle?.toLowerCase() === handle.toLowerCase());
+    if (match) return match;
+    cursor = page.nextCursor;
+  } while (cursor);
+  return undefined;
+}
+
 /**
  * Ensure a celebrity has a dedicated TapIn community.
  *
- * - HTTP 201 (with setupStatus "ready" or omitted) and HTTP 409 mean the community is ready.
+ * - HTTP 201 (with setupStatus "ready" or omitted) means the community is ready.
+ * - HTTP 409 means the handle or name is taken: ready when the handle is one of ours,
+ *   otherwise another community has it and a different name or handle is needed.
  * - HTTP 202 / setupStatus "pending" (and an older API's HTTP 503 during slow setup)
  *   mean the community is still being provisioned and the caller should check again later.
  */
@@ -204,7 +222,24 @@ export async function ensureCommunity(params: {
     };
   } catch (error) {
     if (error instanceof TapInError && error.status === 409) {
-      return { handle: params.handle, name: params.name, setupStatus: "ready" };
+      const existing = await findOwnCommunity(params.handle);
+      if (!existing) {
+        throw new TapInError(
+          409,
+          `TapIn already has another community named "${params.name}" or using the handle "${params.handle}". Choose a different name or handle.`,
+        );
+      }
+      if (existing.setupStatus === "failed") {
+        throw new TapInError(502, "Community setup failed. Please try again.");
+      }
+      return existing.setupStatus === "pending"
+        ? {
+            handle: params.handle,
+            name: params.name,
+            setupStatus: "pending",
+            retryAfterSeconds: DEFAULT_COMMUNITY_SETUP_RETRY_SECONDS,
+          }
+        : { handle: params.handle, name: params.name, setupStatus: "ready" };
     }
     if (error instanceof TapInError && error.status === 503) {
       return {

@@ -288,7 +288,23 @@ describe("TapIn Developer API client", () => {
       },
       {
         status: 409,
-        body: { detail: "Community already exists" },
+        body: { detail: "Community with given handle already exists." },
+      },
+      {
+        status: 200,
+        body: { items: [{ handle: "someone_else", name: "Other", setupStatus: "ready" }], nextCursor: "next page" },
+      },
+      {
+        status: 200,
+        body: { items: [{ handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "ready" }] },
+      },
+      {
+        status: 409,
+        body: { detail: "Community with given name already exists." },
+      },
+      {
+        status: 200,
+        body: { items: [{ handle: "someone_else", name: "Other", setupStatus: "ready" }] },
       },
       {
         status: 201,
@@ -361,8 +377,15 @@ describe("TapIn Developer API client", () => {
         setupStatus: "ready",
       });
 
+      // The same 409 also means another community owns the name: never report that as ready.
+      await assert.rejects(
+        () => ensureCommunity(params),
+        (error: unknown) => error instanceof TapInError && /Choose a different name or handle/.test(error.message),
+      );
+
       await assert.rejects(() => ensureCommunity(params), TapInError);
       await assert.rejects(() => ensureCommunity(params), TapInError);
+      assert.equal(queue.length, 0);
 
       // Missing local API key must still throw TapInError (never masked as 503 pending)
       delete process.env.TAPIN_API_KEY;

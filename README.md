@@ -98,7 +98,8 @@ TAPIN_API_URL=https://api.tapin.io
    - AcmeFans checks Google OIDC's `email_verified === true` claim, stores the verification timestamp in the database and session, and sends `user.email` for both fans and studio hosts **only** when Google verified it. Local demo sign-in accounts and unverified addresses never send `email`.
    - When your key has **trusted partner** enabled and the address is unused on TapIn, TapIn creates a full account with a verified email (no guest limits, and the user can sign in to TapIn directly later). If the address already belongs to a pre-existing TapIn account that your partner key did not create, TapIn still requires the account owner to confirm via an emailed code.
 3. **Handle slow community setup gracefully (`202 Accepted`):**
-   - `POST /v1/communities` waits briefly for setup and returns `201 Created` (`setupStatus: "ready"`) when ready, `409 Conflict` if the community already exists, or `202 Accepted` (`setupStatus: "pending"`, `Retry-After: 30`) when setup is still running in the background.
+   - `POST /v1/communities` waits briefly for setup and returns `201 Created` (`setupStatus: "ready"`) when ready, `409 Conflict` if the handle or name is taken, or `202 Accepted` (`setupStatus: "pending"`, `Retry-After: 30`) when setup is still running in the background.
+   - On `409`, look for your handle in `GET /v1/communities`. If it is listed, the community is yours and ready to use. If not, another TapIn community has that name or handle, so choose a different one. Community names are unique across TapIn.
    - Treat `202` as normal progress rather than an error: show a calm waiting state, check again every 30 seconds (surviving page reloads), and reuse deterministic idempotency keys so retrying never loses or duplicates bookings or scheduled events.
 
 > **How `$0` coupons work with TapIn:**
