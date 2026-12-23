@@ -10,7 +10,7 @@ TapIn ── signed recording.landscape_ready ──▶ n8n: verify, save, answe
 
 The webhook keeps the room name, recording title, description and time separate. This example combines the editorial
 title, recording start in UTC and community name into [`uploadedVideoAttr.title`](https://help.opus.pro/api-reference/endpoints/create-project#uploaded-video-attributes).
-It uses `data.publishing.title`, falling back to `data.title` and `data.roomTitle`. The clock comes from
+It uses `data.title`, falling back to `data.roomTitle`. The clock comes from
 `data.startedAt`. A missing community display name falls back to the handle. An untitled recording uses the
 community and time once. Existing projects keep their names.
 

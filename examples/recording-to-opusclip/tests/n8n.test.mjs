@@ -194,7 +194,6 @@ test('a ready recording becomes one OpusClip project', { skip }, async () => {
   event.data.title = 'TestNameDrop';
   event.data.startedAt = '2026-04-15T11:59:06Z';
   event.data.roomTitle = 'Original room';
-  event.data.publishing = { title: event.data.title, titleSource: 'creator' };
   assert.deepEqual(await deliver(event), { status: 200, body: { outcome: 'accepted', id: 'evt_ready' } });
   const row = await settled('evt_ready', 'submitted');
   assert.deepEqual([row.projectId, row.eventId], ['P0000000demo', 'evt123']);
@@ -211,7 +210,6 @@ test('a ready recording becomes one OpusClip project', { skip }, async () => {
 
 test('an untitled recording gets its community name and UTC start', { skip }, async () => {
   const { event, url } = recording('evt_untitled');
-  event.data.publishing = { title: ' ' };
   event.data.title = null;
   assert.equal((await deliver(event)).body.outcome, 'accepted');
   await settled(event.id, 'submitted');

@@ -115,13 +115,12 @@ test('the subscriber combines the editorial title, UTC start and community, neve
   const expression = findNode(workflow, 'Create OpusClip project').parameters.jsonBody;
   const request = new Function('$json', 'return ' + expression.slice('={{'.length, -'}}'.length));
   const title = 'Artemis II: "Welcome Home" 🌙';
-  const publishing = { title, titleSource: 'ai', description: 'Keep this out of the request' };
   const suffix = ' · 23 Dec 2026 18:00 UTC · Honey Badger';
   for (const [data, expected] of [
-    [{ publishing, roomTitle: 'Room' }, title + suffix],
+    [{ title, roomTitle: 'Room', description: 'Keep this out of the request' }, title + suffix],
     [{ title: '  Editorial  ', roomTitle: 'Room' }, 'Editorial' + suffix],
-    [{ publishing: { title: ' ' }, title: null, roomTitle: 'Room' }, 'Room' + suffix],
-    [{ title: null, publishing: null }, 'Honey Badger · 23 Dec 2026 18:00 UTC'],
+    [{ title: '  ', roomTitle: 'Room' }, 'Room' + suffix],
+    [{ title: null }, 'Honey Badger · 23 Dec 2026 18:00 UTC'],
     [{ title: 'Honey Badger' }, 'Honey Badger · 23 Dec 2026 18:00 UTC'],
     [{ title: 'Two\nlines', community: null }, 'Two lines · 23 Dec 2026 18:00 UTC · Honey_Badger'],
     [{ title: 'Show', startedAt: '2026-04-16T01:00:00+02:00' }, 'Show · 15 Apr 2026 23:00 UTC · Honey Badger'],
