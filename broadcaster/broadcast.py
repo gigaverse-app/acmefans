@@ -69,22 +69,27 @@ def fetch_sample(url: str, dest: Path) -> None:
 
 def watch_fan_departure(room: rtc.Room) -> Callable[[], bool]:
     """The only remote human admitted to a private broadcast is the ticket holder."""
-    viewer = rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
     end_at = float("inf")
+
+    def is_viewer(peer: rtc.RemoteParticipant) -> bool:
+        # Transcription also joins as STANDARD. Only Kova viewers carry a user identity.
+        return peer.kind == rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD and bool(
+            peer.attributes.get("identity")
+        )
 
     def disconnected(peer: rtc.RemoteParticipant) -> None:
         nonlocal end_at
-        if peer.kind == viewer:
+        if is_viewer(peer):
             end_at = time.monotonic() + 10
 
     def connected(peer: rtc.RemoteParticipant) -> None:
         nonlocal end_at
-        if peer.kind == viewer:
+        if is_viewer(peer):
             end_at = float("inf")
 
     def left() -> bool:
         return time.monotonic() >= end_at and not any(
-            peer.kind == viewer for peer in room.remote_participants.values()
+            is_viewer(peer) for peer in room.remote_participants.values()
         )
 
     room.on("participant_connected", connected)

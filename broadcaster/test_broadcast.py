@@ -16,12 +16,15 @@ class WorkerTest(unittest.TestCase):
         room = MagicMock()
         events = {}
         room.on.side_effect = lambda name, handler: events.update({name: handler})
-        viewer = Mock(kind=broadcast.rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD)
+        standard = broadcast.rtc.ParticipantKind.PARTICIPANT_KIND_STANDARD
+        viewer = Mock(kind=standard, attributes={"identity": "fan"})
+        service = Mock(kind=standard, attributes={"gv.agent_type": "transcription"})
         recorder = Mock(kind=broadcast.rtc.ParticipantKind.PARTICIPANT_KIND_EGRESS)
-        room.remote_participants = {"recorder": recorder}
+        room.remote_participants = {"recorder": recorder, "service": service}
         with patch("broadcast.time.monotonic", return_value=0) as clock:
             left = broadcast.watch_fan_departure(room)
             events["participant_disconnected"](recorder)
+            events["participant_disconnected"](service)
             clock.return_value = 30
             self.assertFalse(left())
             events["participant_disconnected"](viewer)
@@ -37,6 +40,7 @@ class WorkerTest(unittest.TestCase):
             del room.remote_participants["other"]
             events["participant_disconnected"](viewer)
             clock.return_value = 70
+            events["participant_connected"](service)
             self.assertTrue(left())
 
     @patch.dict(os.environ, DEADLINE_MS="1", DURATION_SECONDS="300")
