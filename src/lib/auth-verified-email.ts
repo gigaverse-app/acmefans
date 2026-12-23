@@ -9,6 +9,7 @@ export interface GoogleOidcProfileLike {
 
 export interface TapInSessionUserLike {
   id: string;
+  username?: string;
   name?: string | null;
   email?: string | null;
   emailIsVerified?: boolean;
@@ -16,6 +17,7 @@ export interface TapInSessionUserLike {
 
 export interface TapInSignInUserInput {
   id: string;
+  username?: string;
   name: string;
   email?: string;
   emailVerified: boolean;
@@ -80,18 +82,11 @@ export function tapInUserFromSession(user: TapInSessionUserLike): TapInSignInUse
   // Everyone in the room sees this name, so never fall back to the email address.
   const name = user.name?.trim() || "AcmeFan";
 
-  if (verifiedEmail) {
-    return {
-      id: user.id,
-      name,
-      email: verifiedEmail,
-      emailVerified: true,
-    };
-  }
-
   return {
     id: user.id,
     name,
-    emailVerified: false,
+    ...(user.username ? { username: user.username } : {}),
+    ...(verifiedEmail ? { email: verifiedEmail } : {}),
+    emailVerified: Boolean(verifiedEmail),
   };
 }

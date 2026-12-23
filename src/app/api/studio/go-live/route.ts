@@ -5,6 +5,7 @@ import { db, ensureDbReady } from "@/db";
 import { celebrities } from "@/db/schema";
 import { canUseStudio } from "@/lib/studio-access";
 import { auth } from "@/lib/auth";
+import { publicUsername } from "@/lib/usernames";
 import { tapInUserFromSession } from "@/lib/auth-verified-email";
 import { normalizeRetryAfterSeconds } from "@/lib/community-setup";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
@@ -72,6 +73,7 @@ export async function GET(request: NextRequest) {
         ? {
             id: `acmefans_host_${celebrity.id}`,
             name: celebrity.name,
+            username: publicUsername(celebrity.name),
             emailVerified: false,
           }
         : tapInUserFromSession(session.user);

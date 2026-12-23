@@ -192,6 +192,7 @@ describe("TapIn Developer API client", () => {
         user: {
           id: "fan-1",
           name: "Ava Fan",
+          username: "ava2",
           email: "  Ava@Example.com  ",
           emailVerified: true,
         },
@@ -242,7 +243,7 @@ describe("TapIn Developer API client", () => {
       });
 
       assert.deepEqual(payloads[0], {
-        user: { id: "fan-1", firstName: "Ava", lastName: "Fan", email: "ava@example.com" },
+        user: { id: "fan-1", firstName: "Ava", lastName: "Fan", username: "ava2", email: "ava@example.com" },
         role: "viewer",
       });
       assert.deepEqual(payloads[1], {

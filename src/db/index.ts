@@ -37,6 +37,11 @@ async function bootstrapDatabase(): Promise<void> {
       "created_at" integer NOT NULL DEFAULT (unixepoch() * 1000)
     );
 
+    CREATE TABLE IF NOT EXISTS fan_usernames (
+      user_id text PRIMARY KEY NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
+      username text NOT NULL UNIQUE
+    );
+
     CREATE TABLE IF NOT EXISTS "account" (
       "userId" text NOT NULL REFERENCES "user"("id") ON DELETE CASCADE,
       "type" text NOT NULL,

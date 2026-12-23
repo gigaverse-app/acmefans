@@ -6,6 +6,7 @@ import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 
 import { db, ensureDbReady } from "@/db";
+import { assignUsername } from "@/lib/usernames";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
 import {
   type GoogleOidcProfileLike,
@@ -18,6 +19,7 @@ declare module "next-auth" {
   interface Session {
     user: {
       id: string;
+      username: string;
       emailIsVerified?: boolean;
     } & DefaultSession["user"];
   }
@@ -25,6 +27,7 @@ declare module "next-auth" {
 
 declare module "@auth/core/jwt" {
   interface JWT {
+    username?: string;
     emailIsVerified?: boolean;
   }
 }
@@ -126,11 +129,17 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         }
       }
 
+      if (token.sub && (user || !token.username)) {
+        token.username = await assignUsername(
+          token.sub, token.name ?? "", account?.provider === "google" || Boolean(token.email),
+        );
+      }
       return token;
     },
     async session({ session, token }) {
-      if (session.user && token.sub) {
+      if (session.user && token.sub && typeof token.username === "string") {
         session.user.id = token.sub;
+        session.user.username = token.username;
         session.user.emailIsVerified = token.emailIsVerified === true;
       }
       return session;

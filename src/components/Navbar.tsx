@@ -58,8 +58,8 @@ export async function Navbar() {
                     {(user.name || user.email || "F").slice(0, 1).toUpperCase()}
                   </span>
                 )}
-                <span className="max-w-[120px] truncate text-xs font-medium text-neutral-800">
-                  {user.name || user.email}
+                <span className="max-w-[180px] truncate text-xs font-medium text-neutral-800" title={user.name || undefined}>
+                  @{user.username}
                 </span>
               </div>
               <form

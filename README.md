@@ -18,6 +18,12 @@ Each idle **Live today** profile offers one instant slot within the next 15 minu
 4. AcmeFans starts the prerecorded host immediately after fulfillment. Select **Join Live** on the event. My Sessions also provides an explicit **Enter Live Room** link once the worker is ready. Never auto-join from a second tab, since a second connection with the same identity displaces the first one.
 5. Later scheduled sessions keep their scheduled host. Studio access requires a Google-verified email listed in `ACME_STUDIO_EMAILS` (comma-separated, disabled by default).
 
+### AcmeFans usernames
+
+AcmeFans stores a unique username for each fan. Demo accounts use the chosen display name, so two fans named Alex Rivera get `@alex_rivera` and `@alex_rivera2`. Google accounts use the first name only. Talent names such as `@chef_kenji_sato` are reserved.
+
+Checkout and reentry send the same `user.username` preference and permanent user ID. TapIn may accept the preference for a new verified account. Guest handles always include a TapIn-generated suffix, including instant sessions. Broadcast start accepts only the host ID and name, so AcmeFans sends the complete public stage name together. Existing TapIn identities keep their handles.
+
 ## Server configuration
 
 Use separate Turso databases and webhook endpoints for each environment. Keep credentials out of browser code, checkout URLs, command arguments and logs.

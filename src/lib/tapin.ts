@@ -325,6 +325,7 @@ export async function createSignInLink(params: {
   user: {
     id: string;
     name: string;
+    username?: string;
     email?: string | null;
     emailVerified?: boolean;
   };
@@ -341,6 +342,7 @@ export async function createSignInLink(params: {
 
   const userPayload: Record<string, string> = {
     id: params.user.id,
+    ...(params.user.username ? { username: params.user.username } : {}),
     firstName,
     ...(lastName ? { lastName } : {}),
     ...(verifiedEmail ? { email: verifiedEmail } : {}),
@@ -381,9 +383,10 @@ export async function eventIsLive(ref: EventRef) {
 }
 
 export async function startBroadcast(ref: EventRef, celebrity: { id: string; name: string }) {
-  const [firstName, ...rest] = celebrity.name.split(" ");
+  // Broadcast accepts no username. Keep the public stage name together so
+  // TapIn can use the entire name when provisioning a new host.
   const data = await tapinRequest("POST", eventPath(ref) + "/broadcast/start", {
-    host: { id: `acmefans_host_${celebrity.id}`, firstName, lastName: rest.join(" ") || undefined },
+    host: { id: `acmefans_host_${celebrity.id}`, firstName: celebrity.name },
   });
   return z.object({
     scheduledEventId: z.literal(ref.eventId),

@@ -12,7 +12,7 @@ export const isInstant = (id: string) => id.startsWith("instant-");
 // that account without a partner identity. Instant fulfillment must be able
 // to correlate the same external ID for checkout, resume and viewer entry.
 export function bookingViewer(user: TapInSessionUserLike, slotId: string) {
-  return tapInUserFromSession(isInstant(slotId) ? { id: user.id, name: user.name } : user);
+  return tapInUserFromSession(isInstant(slotId) ? { id: user.id, name: user.name, username: user.username } : user);
 }
 
 // TapIn allows one room per community. Use the same predicate for presentation

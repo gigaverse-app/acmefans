@@ -4,7 +4,7 @@ import { NextRequest } from "next/server";
 import { Webhook } from "svix";
 
 const secret = "whsec_" + Buffer.from("test-only-secret").toString("base64");
-const user = { id: "buyer", name: "A Fan", email: "fan@example.invalid", emailIsVerified: true };
+const user = { id: "buyer", name: "A Fan", username: "a_fan2", email: "fan@example.invalid", emailIsVerified: true };
 Object.assign(process.env, {
   TURSO_DATABASE_URL: "file::memory:?cache=shared",
   TAPIN_API_KEY: "test", TAPIN_API_URL: "https://test.invalid",
@@ -24,6 +24,7 @@ const event = "event-1";
 const ticket = "zero";
 const originalFetch = globalThis.fetch;
 const links: unknown[] = [];
+const broadcasts: unknown[] = [];
 const requests: string[] = [];
 let activeEvent = event;
 let hasFree = true;
@@ -42,10 +43,13 @@ globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: Request
     return Response.json({ url: "https://checkout.invalid", expiresAt: new Date().toISOString() });
   }
   if (url.endsWith("/scheduled-events/" + event)) return Response.json({ scheduledEventId: activeEvent, status: "STARTED" });
-  if (url.endsWith("/broadcast/start")) return Response.json({
-    scheduledEventId: event, roomId: "room", livekitUrl: "wss://example.invalid",
-    token: "short", expiresAt: new Date(Date.now() + 60000).toISOString(),
-  });
+  if (url.endsWith("/broadcast/start")) {
+    broadcasts.push(body);
+    return Response.json({
+      scheduledEventId: event, roomId: "room", livekitUrl: "wss://example.invalid",
+      token: "short", expiresAt: new Date(Date.now() + 60000).toISOString(),
+    });
+  }
   if (url.endsWith("/broadcast/end")) return new Response(null, { status: 204 });
   throw Error("Unexpected API " + url);
 }, originalFetch);
@@ -57,6 +61,21 @@ afterAll(() => {
 
 const request = (slotId: string, key = "one") => new NextRequest("https://acme.invalid/api/bookings", {
   method: "POST", body: JSON.stringify({ slotId, couponCode: "ACMEFREE", idempotencyKey: key }),
+});
+
+test("AcmeFans assigns readable, stable usernames and reserves stage names", async () => {
+  const { assignUsername, publicUsername } = await import("@/lib/usernames");
+  expect(publicUsername("  Álex   Rivera  ")).toBe("alex_rivera");
+  expect(publicUsername("Chef Kenji Sato")).toBe("chef_kenji_sato");
+  expect(publicUsername("someone@example.com")).toBe("fan");
+  expect(publicUsername("🎉")).toBe("fan");
+  expect(publicUsername("A".repeat(80))).toHaveLength(20);
+  await db.insert(users).values(["one", "two", "three", "four"].map(id => ({ id })));
+  const names = await Promise.all(["one", "two"].map(id => assignUsername(id, "Alex Rivera")));
+  expect([...names].sort()).toEqual(["alex_rivera", "alex_rivera2"]);
+  expect(await assignUsername("one", "Changed Name")).toBe(names[0]);
+  expect(await assignUsername("three", "Chef Kenji Sato")).toBe("chef_kenji_sato2");
+  expect(await assignUsername("four", "Google Surname", true)).toBe("google");
 });
 
 test("fans cannot mint a studio host SSO link", async () => {
@@ -230,8 +249,10 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   activeEvent = event;
   expect((await join()).headers.get("location")).toContain("checkout.invalid");
   expect(links.at(-1)).toMatchObject({ role: "viewer" });
+  expect(broadcasts[0]).toEqual({ host: { id: `acmefans_host_${talent.id}`, firstName: talent.name } });
   for (const link of links) {
     expect(link).toHaveProperty("user.id", user.id);
+    expect(link).toHaveProperty("user.username", user.username);
     expect(link).not.toHaveProperty("user.email");
   }
   expect((await report("ended", env.CALLBACK_TOKEN)).status).toBe(204);

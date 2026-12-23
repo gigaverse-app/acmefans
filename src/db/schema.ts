@@ -19,6 +19,11 @@ export const users = sqliteTable("user", {
     .$defaultFn(() => new Date()),
 });
 
+export const fanUsernames = sqliteTable("fan_usernames", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  username: text("username").notNull().unique(),
+});
+
 export const accounts = sqliteTable(
   "account",
   {

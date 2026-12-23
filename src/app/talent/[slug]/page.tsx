@@ -1,4 +1,5 @@
 import { eq } from "drizzle-orm";
+import { publicUsername } from "@/lib/usernames";
 import { ArrowLeft, BadgeCheck, CheckCircle2, Clock, MapPin, Star, Video } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -66,6 +67,7 @@ export default async function TalentDetailPage({
                 </h1>
                 <BadgeCheck className="h-6 w-6 text-sky-500 shrink-0" />
               </div>
+              <p className="text-sm text-neutral-500">@{publicUsername(celeb.name)}</p>
               <p className="mt-1.5 text-base text-neutral-600">{celeb.tagline}</p>
 
               <div className="mt-4 flex flex-wrap items-center gap-4 text-xs font-medium text-neutral-600">
