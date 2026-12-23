@@ -54,12 +54,13 @@ def callback(status: str) -> None:
 
 
 def fetch_sample(url: str, dest: Path) -> None:
-    if urlsplit(url).scheme != "https":
+    if url == "snapshot://host.mp4":
+        source = Path(__file__).with_name("host.mp4").open("rb")
+    elif urlsplit(url).scheme == "https":
+        source = urllib.request.build_opener(NoRedirect).open(url, timeout=12)
+    else:
         raise ValueError("Expected an HTTPS media source")
-    with (
-        urllib.request.build_opener(NoRedirect).open(url, timeout=12) as response,
-        dest.open("wb") as output,
-    ):
+    with source as response, dest.open("wb") as output:
         while chunk := response.read(1024 * 1024):
             if output.tell() + len(chunk) > 128 * 1024 * 1024:
                 raise ValueError("Media exceeds 128 MiB")

@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
@@ -11,6 +12,19 @@ import broadcast
 
 
 class WorkerTest(unittest.TestCase):
+    def test_snapshot_media_uses_only_the_bundled_clip(self):
+        with tempfile.TemporaryDirectory() as folder:
+            source = Path(folder) / "host.mp4"
+            dest = Path(folder) / "copy.mp4"
+            source.write_bytes(b"test clip")
+            with patch.object(
+                broadcast, "__file__", str(Path(folder) / "broadcast.py")
+            ):
+                broadcast.fetch_sample("snapshot://host.mp4", dest)
+                self.assertEqual(dest.read_bytes(), source.read_bytes())
+                with self.assertRaisesRegex(ValueError, "HTTPS"):
+                    broadcast.fetch_sample("snapshot://other.mp4", dest)
+
     @patch.dict(
         os.environ,
         CALLBACK_URL="https://example.invalid/notify",
