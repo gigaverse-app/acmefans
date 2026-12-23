@@ -9,6 +9,9 @@ import { communitySetupPendingResponse } from "@/lib/community-setup-response";
 import { deterministicId } from "@/lib/idempotency";
 import { ensureCommunity, ensureScheduledOneOnOneEvent, TapInError } from "@/lib/tapin";
 
+// Creating a community can take about 10 seconds before the calls that follow it.
+export const maxDuration = 60;
+
 const createSlotSchema = z.object({
   celebrityId: z.string().min(1),
   title: z.string().trim().min(3).max(120),

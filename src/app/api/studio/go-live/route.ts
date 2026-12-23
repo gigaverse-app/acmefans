@@ -9,6 +9,9 @@ import { normalizeRetryAfterSeconds } from "@/lib/community-setup";
 import { communitySetupPendingResponse } from "@/lib/community-setup-response";
 import { createSignInLink, ensureCommunity, TapInError } from "@/lib/tapin";
 
+// Creating a community can take about 10 seconds before the calls that follow it.
+export const maxDuration = 60;
+
 function wantsJson(request: NextRequest): boolean {
   if (request.nextUrl.searchParams.get("format") === "json") return true;
   const accept = request.headers.get("accept") || "";
@@ -62,7 +65,7 @@ export async function GET(request: NextRequest) {
 
     const link = await createSignInLink({
       communityHandle: celebrity.tapinCommunityHandle,
-      user: tapInUserFromSession(session.user, celebrity.name),
+      user: tapInUserFromSession(session.user),
       role: "host",
     });
 

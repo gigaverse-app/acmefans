@@ -10,7 +10,10 @@ import {
   usePendingCommunityRetry,
 } from "@/components/CommunitySetupNotice";
 import { useCoupon } from "@/components/CouponContext";
-import { isCommunitySetupPendingResponse } from "@/lib/community-setup";
+import {
+  COMMUNITY_SETUP_TIMED_OUT_MESSAGE,
+  isCommunitySetupPendingResponse,
+} from "@/lib/community-setup";
 import { formatSlotTime, formatUsd } from "@/lib/format";
 
 export interface BookableSlotOption {
@@ -100,25 +103,21 @@ export function BookingPanel({
   } = usePendingCommunityRetry<PendingBookingPayload>({
     storageKey: `acmefans:pending-booking:${celebritySlug}`,
     enabled: isSignedIn,
+    onTimedOut: () => setBookingError(COMMUNITY_SETUP_TIMED_OUT_MESSAGE),
     onRetry: async (payload) => {
       setBookingError(null);
-      try {
-        const result = await submitBookingRequest(payload);
-        if (result.kind === "pending") {
-          startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
-        } else if (result.kind === "ready") {
-          clearWaiting();
-          window.location.assign(result.checkoutUrl);
-        } else if (result.kind === "unauthorized") {
-          clearWaiting();
-          router.push(`/signin?callbackUrl=${encodeURIComponent(`/talent/${celebritySlug}`)}`);
-        } else {
-          clearWaiting();
-          setBookingError(result.error);
-        }
-      } catch {
+      const result = await submitBookingRequest(payload);
+      if (result.kind === "pending") {
+        startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
+      } else if (result.kind === "ready") {
         clearWaiting();
-        setBookingError("Network error while checking room setup.");
+        window.location.assign(result.checkoutUrl);
+      } else if (result.kind === "unauthorized") {
+        clearWaiting();
+        router.push(`/signin?callbackUrl=${encodeURIComponent(`/talent/${celebritySlug}`)}`);
+      } else {
+        clearWaiting();
+        setBookingError(result.error);
       }
     },
   });

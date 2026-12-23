@@ -438,7 +438,7 @@ describe("Verified Google email and idempotency helpers", () => {
     );
   });
 
-  test("builds TapIn user payload from session for fan and studio host", () => {
+  test("builds the TapIn user from the signed-in person", () => {
     const fan = tapInUserFromSession({
       id: "u1",
       name: "Ava Fan",
@@ -452,21 +452,14 @@ describe("Verified Google email and idempotency helpers", () => {
       emailVerified: true,
     });
 
-    const host = tapInUserFromSession(
-      {
-        id: "u1",
-        name: "Ava Host",
-        email: "ava@example.com",
-        emailIsVerified: true,
-      },
-      "Elena Vance",
-    );
-    assert.deepEqual(host, {
-      id: "u1",
-      name: "Elena Vance",
+    // The name is shown to everyone in the room, so it never falls back to the address.
+    const unnamed = tapInUserFromSession({
+      id: "u3",
+      name: null,
       email: "ava@example.com",
-      emailVerified: true,
+      emailIsVerified: true,
     });
+    assert.equal(unnamed.name, "AcmeFan");
 
     const demoFan = tapInUserFromSession({
       id: "u2",

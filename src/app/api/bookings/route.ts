@@ -15,6 +15,9 @@ import {
   TapInError,
 } from "@/lib/tapin";
 
+// Creating a community can take about 10 seconds before the calls that follow it.
+export const maxDuration = 60;
+
 const createBookingSchema = z.object({
   slotId: z.string().min(1),
   couponCode: z.string().trim().max(64).optional().nullable(),

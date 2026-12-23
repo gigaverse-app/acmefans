@@ -73,9 +73,12 @@ function writeStoredPending<TPayload>(
 export function usePendingCommunityRetry<TPayload>(options: {
   storageKey: string;
   enabled?: boolean;
+  /** Repeat the request. A rejection (such as a dropped connection) keeps waiting. */
   onRetry: (payload: TPayload) => Promise<void>;
+  /** Called when setup has not finished within the longest wait. */
+  onTimedOut: () => void;
 }) {
-  const { storageKey, enabled = true, onRetry } = options;
+  const { storageKey, enabled = true, onRetry, onTimedOut } = options;
   const [pending, setPending] = useState<PendingCommunityWait<TPayload> | null>(null);
   const [checking, setChecking] = useState(false);
   const [secondsRemaining, setSecondsRemaining] = useState(0);
@@ -83,6 +86,8 @@ export function usePendingCommunityRetry<TPayload>(options: {
 
   const onRetryRef = useRef(onRetry);
   onRetryRef.current = onRetry;
+  const onTimedOutRef = useRef(onTimedOut);
+  onTimedOutRef.current = onTimedOut;
   const pendingRef = useRef<PendingCommunityWait<TPayload> | null>(null);
   pendingRef.current = pending;
   const inFlightRef = useRef(false);
@@ -111,6 +116,7 @@ export function usePendingCommunityRetry<TPayload>(options: {
       const createdAt = typeof existingCreatedAt === "number" ? existingCreatedAt : now;
       if (now - createdAt > MAX_PENDING_AGE_MS) {
         clearWaiting();
+        onTimedOutRef.current();
         return;
       }
       const normalized = normalizeRetryAfterSeconds(retryAfterSeconds);
@@ -135,11 +141,13 @@ export function usePendingCommunityRetry<TPayload>(options: {
     setChecking(true);
     try {
       await onRetryRef.current(payload);
+    } catch {
+      startWaiting(payload);
     } finally {
       inFlightRef.current = false;
       setChecking(false);
     }
-  }, []);
+  }, [startWaiting]);
 
   const checkNow = useCallback(() => {
     if (!pending || !enabled) return;
@@ -196,8 +204,6 @@ export function CommunitySetupNotice({
 }: CommunitySetupNoticeProps) {
   return (
     <div
-      role="status"
-      aria-live="polite"
       data-testid="community-setup-notice"
       className="rounded-2xl border border-amber-200 bg-amber-50/90 p-4 text-amber-950"
     >
@@ -210,7 +216,8 @@ export function CommunitySetupNotice({
           )}
         </span>
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-amber-950">{message}</p>
+          {/* Only the message is announced; the countdown would be read out every second. */}
+          <p role="status" className="text-sm font-semibold text-amber-950">{message}</p>
           {detail && <p className="mt-0.5 text-xs text-amber-900/90">{detail}</p>}
           <p className="mt-1 text-xs text-amber-800">
             {checking

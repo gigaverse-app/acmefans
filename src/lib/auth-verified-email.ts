@@ -75,12 +75,10 @@ export function resolveJwtEmailVerified(params: {
  * Convert an authenticated AcmeFans session user into the user input for TapIn's
  * `createSignInLink`. Only carries `email` when the session marked it verified by Google.
  */
-export function tapInUserFromSession(
-  user: TapInSessionUserLike,
-  nameOverride?: string,
-): TapInSignInUserInput {
+export function tapInUserFromSession(user: TapInSessionUserLike): TapInSignInUserInput {
   const verifiedEmail = user.emailIsVerified === true ? normalizeEmail(user.email) : undefined;
-  const name = (nameOverride ?? user.name ?? user.email ?? "AcmeFan").trim() || "AcmeFan";
+  // Everyone in the room sees this name, so never fall back to the email address.
+  const name = user.name?.trim() || "AcmeFan";
 
   if (verifiedEmail) {
     return {

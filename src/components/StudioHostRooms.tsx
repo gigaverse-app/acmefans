@@ -10,6 +10,7 @@ import {
 } from "@/components/CommunitySetupNotice";
 import {
   COMMUNITY_SETUP_PENDING_MESSAGE,
+  COMMUNITY_SETUP_TIMED_OUT_MESSAGE,
   isCommunitySetupPendingResponse,
 } from "@/lib/community-setup";
 
@@ -40,7 +41,7 @@ export function StudioHostRooms({
   const [launchingId, setLaunchingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const attemptGoLiveRef = useCallback(async (payload: PendingGoLivePayload) => {
+  const attemptGoLive = useCallback(async (payload: PendingGoLivePayload) => {
     setLaunchingId(payload.celebrityId);
     setError(null);
     try {
@@ -70,8 +71,6 @@ export function StudioHostRooms({
       }
 
       return { kind: "ready" as const, url: data.url };
-    } catch {
-      return { kind: "error" as const, error: "Network error while opening green room." };
     } finally {
       setLaunchingId(null);
     }
@@ -87,8 +86,9 @@ export function StudioHostRooms({
     checkNow,
   } = usePendingCommunityRetry<PendingGoLivePayload>({
     storageKey: STORAGE_KEY,
+    onTimedOut: () => setError(COMMUNITY_SETUP_TIMED_OUT_MESSAGE),
     onRetry: async (payload) => {
-      const result = await attemptGoLiveRef(payload);
+      const result = await attemptGoLive(payload);
       if (result.kind === "pending") {
         startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
       } else if (result.kind === "ready") {
@@ -134,7 +134,10 @@ export function StudioHostRooms({
       celebrityId: celeb.id,
       celebrityName: celeb.name,
     };
-    const result = await attemptGoLiveRef(payload);
+    const result = await attemptGoLive(payload).catch(() => ({
+      kind: "error" as const,
+      error: "Network error while opening green room.",
+    }));
     if (result.kind === "pending") {
       startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
     } else if (result.kind === "ready") {

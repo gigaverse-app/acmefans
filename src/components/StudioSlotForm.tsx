@@ -9,7 +9,10 @@ import {
   createClientIdempotencyKey,
   usePendingCommunityRetry,
 } from "@/components/CommunitySetupNotice";
-import { isCommunitySetupPendingResponse } from "@/lib/community-setup";
+import {
+  COMMUNITY_SETUP_TIMED_OUT_MESSAGE,
+  isCommunitySetupPendingResponse,
+} from "@/lib/community-setup";
 
 interface CelebrityOption {
   id: string;
@@ -83,23 +86,19 @@ export function StudioSlotForm({ celebrities }: { celebrities: CelebrityOption[]
     checkNow,
   } = usePendingCommunityRetry<PendingStudioSlotPayload>({
     storageKey: STORAGE_KEY,
+    onTimedOut: () => setError(COMMUNITY_SETUP_TIMED_OUT_MESSAGE),
     onRetry: async (payload) => {
       setError(null);
-      try {
-        const result = await submitSlotRequest(payload);
-        if (result.kind === "pending") {
-          startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
-        } else if (result.kind === "ready") {
-          clearWaiting();
-          setCreatedSlug(result.celebritySlug);
-          router.refresh();
-        } else {
-          clearWaiting();
-          setError(result.error);
-        }
-      } catch {
+      const result = await submitSlotRequest(payload);
+      if (result.kind === "pending") {
+        startWaiting(payload, result.data.retryAfterSeconds, result.data.message);
+      } else if (result.kind === "ready") {
         clearWaiting();
-        setError("Network error while checking room setup.");
+        setCreatedSlug(result.celebritySlug);
+        router.refresh();
+      } else {
+        clearWaiting();
+        setError(result.error);
       }
     },
   });
