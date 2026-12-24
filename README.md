@@ -64,21 +64,14 @@ Use separate Turso databases and webhook endpoints for each environment. Keep cr
 
 ### Prepare the media worker
 
-The AcmeFans dev demo uses the Poppy clip bundled as `/vercel/sandbox/host.mp4`. Keep the MP4 and credentials out of Git. From the linked project, set `HOST_MP4` to the local file you want to use. Create a fresh snapshot whenever the clip or worker changes. A missing bundled file fails the launch so a different performer cannot appear silently.
+The Poppy demo clip is stored in [broadcaster/media/host.mp4](broadcaster/media/host.mp4). From the linked AcmeFans project, run the tests and build the snapshot with the Vercel CLI installed and signed in.
 
 ```sh
 uv run --no-project --python 3.12 --with-requirements broadcaster/requirements.txt python -B -m unittest discover -s broadcaster
-name="acme-host-$(git rev-parse --short HEAD)"
-vercel sandbox create --name "$name" --timeout 10m --vcpus 2
-vercel sandbox exec "$name" -- bash -lc 'mkdir -p /vercel/sandbox && cd /vercel/sandbox && uv venv --python 3.12 .venv'
-vercel sandbox write "$name" /vercel/sandbox/requirements.txt < broadcaster/requirements.txt
-vercel sandbox write "$name" /vercel/sandbox/broadcast.py < broadcaster/broadcast.py
-vercel sandbox exec "$name" -- bash -lc 'cd /vercel/sandbox && uv pip install --no-cache -r requirements.txt && .venv/bin/python -c "import broadcast"'
-vercel sandbox cp "${HOST_MP4:?Set HOST_MP4 to your clip}" "${name}:/vercel/sandbox/host.mp4"
-# Compare this digest to the local file before deploying.
-vercel sandbox exec "$name" -- sha256sum /vercel/sandbox/host.mp4
-vercel sandbox snapshot --stop "$name"
+uv run --no-project --python 3.12 python broadcaster/prepare_snapshot.py
 ```
+
+The builder copies the worker, its requirements and the MP4 into a fresh sandbox. It checks the uploaded clip against the local SHA-256 digest before saving the snapshot. To change the video, replace the MP4 and rebuild. The worker uses `/vercel/sandbox/host.mp4` unless you configure an HTTPS override.
 
 Set `ACME_BROADCAST_SNAPSHOT_ID` to the returned ID and check its expiry with `vercel sandbox snapshots list`. Replace the snapshot before expiry. Use an MP4 with video and audio, at most 128 MiB, at 1 to 60 fps. Allow two extra minutes of sandbox lifetime for cleanup.
 
@@ -243,4 +236,4 @@ src/
 
 ## License
 
-[MIT](./LICENSE)
+The application code is licensed under [MIT](./LICENSE). The [Poppy demo video](https://www.youtube.com/watch?v=Kb4dd_aWmok) is a separate third-party asset.
