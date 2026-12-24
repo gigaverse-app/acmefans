@@ -1,4 +1,5 @@
-import { integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { sql } from "drizzle-orm";
+import { index, uniqueIndex, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 import type { AdapterAccountType } from "next-auth/adapters";
 
 // ---------------------------------------------------------------------------
@@ -16,6 +17,11 @@ export const users = sqliteTable("user", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
+});
+
+export const fanUsernames = sqliteTable("fan_usernames", {
+  userId: text("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  username: text("username").notNull().unique(),
 });
 
 export const accounts = sqliteTable(
@@ -111,6 +117,15 @@ export const sessionSlots = sqliteTable("session_slots", {
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
+}, table => [
+  uniqueIndex("instant_offer").on(table.celebrityId).where(sql`status = 'open' AND id GLOB 'instant-*'`),
+]);
+
+// Bookable slot IDs may change on edits. Only the window and local start are durable.
+export const bookableWindows = sqliteTable("bookable_windows", {
+  slotId: text("slot_id").primaryKey().references(() => sessionSlots.id, { onDelete: "cascade" }),
+  communityHandle: text("community_handle").notNull(),
+  availabilityId: text("availability_id").notNull(),
 });
 
 export const coupons = sqliteTable("coupons", {
@@ -136,15 +151,32 @@ export const bookings = sqliteTable("bookings", {
   discountCents: integer("discount_cents").notNull().default(0),
   finalPriceCents: integer("final_price_cents").notNull(),
   couponCode: text("coupon_code"),
-  status: text("status").notNull().default("pending_checkout"), // pending_checkout | confirmed | live | completed
+  status: text("status").notNull().default("pending_checkout"), // pending_checkout | ticket_issued | confirmed | live | completed
   tapinScheduledEventId: text("tapin_scheduled_event_id"),
   tapinTicketId: text("tapin_ticket_id"),
   createdAt: integer("created_at", { mode: "timestamp_ms" })
     .notNull()
     .$defaultFn(() => new Date()),
-});
+}, table => [index("bookings_slot").on(table.slotId)]);
 
 export type Celebrity = typeof celebrities.$inferSelect;
 export type SessionSlot = typeof sessionSlots.$inferSelect;
 export type Booking = typeof bookings.$inferSelect;
 export type Coupon = typeof coupons.$inferSelect;
+
+// Extra state only exists for checkouts created under the verified fulfillment contract.
+// Legacy "confirmed" rows are retained but cannot serve as proof of a fulfilled ticket.
+export const ticketSessions = sqliteTable("ticket_sessions", {
+  bookingId: text("booking_id").primaryKey().references(() => bookings.id, { onDelete: "cascade" }),
+  communityHandle: text("community_handle").notNull(),
+  eventId: text("event_id").notNull().unique(),
+  purchaseId: text("purchase_id").unique(),
+  phase: text("phase", { enum: ["pending", "scheduled", "queued", "starting", "live", "ending", "ended"] }).notNull().default("pending"),
+  deadline: integer("deadline").notNull(),
+  leaseUntil: integer("lease_until").notNull().default(0),
+  callbackHash: text("callback_hash"),
+  sandbox: text("sandbox"),
+  roomId: text("room_id"),
+});
+
+export type TicketSession = typeof ticketSessions.$inferSelect;

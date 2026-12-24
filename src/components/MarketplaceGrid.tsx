@@ -21,6 +21,7 @@ export interface MarketplaceCelebrity {
   sessionDurationMinutes: number;
   priceCents: number;
   isLiveNow: boolean;
+  busy: boolean;
   nextSlotIso: string | null;
 }
 
@@ -142,7 +143,7 @@ export function MarketplaceGrid({ items }: { items: MarketplaceCelebrity[] }) {
                     {celeb.isLiveNow && (
                       <span className="inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white shadow-sm">
                         <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                        Live today
+                        {celeb.busy ? "Busy now" : "Live today"}
                       </span>
                     )}
                   </div>
@@ -198,7 +199,7 @@ export function MarketplaceGrid({ items }: { items: MarketplaceCelebrity[] }) {
                       )}
                     </div>
                     <span className="rounded-full bg-neutral-950 px-4 py-1.5 text-xs font-semibold text-white transition group-hover:bg-neutral-800">
-                      Book 1:1
+                      {celeb.busy ? "View schedule" : "Book 1:1"}
                     </span>
                   </div>
                 </div>

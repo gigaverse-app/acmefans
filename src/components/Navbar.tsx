@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { CalendarCheck2, LogOut, Sparkles, Video } from "lucide-react";
 
-import { auth, signOut } from "@/lib/auth";
+import { canUseStudio } from "@/lib/studio-access";
+import { auth, hasGoogleOAuth, signOut } from "@/lib/auth";
 
 export async function Navbar() {
   const session = await auth();
@@ -28,10 +29,10 @@ export async function Navbar() {
               <CalendarCheck2 className="h-4 w-4" />
               My Sessions
             </Link>
-            <Link href="/studio" className="inline-flex items-center gap-1.5 transition hover:text-neutral-950">
+            {canUseStudio(user) && <Link href="/studio" className="inline-flex items-center gap-1.5 transition hover:text-neutral-950">
               <Video className="h-4 w-4" />
               Talent Studio
-            </Link>
+            </Link>}
           </nav>
         </div>
 
@@ -57,8 +58,8 @@ export async function Navbar() {
                     {(user.name || user.email || "F").slice(0, 1).toUpperCase()}
                   </span>
                 )}
-                <span className="max-w-[120px] truncate text-xs font-medium text-neutral-800">
-                  {user.name || user.email}
+                <span className="max-w-[180px] truncate text-xs font-medium text-neutral-800" title={user.name || undefined}>
+                  @{user.username}
                 </span>
               </div>
               <form
@@ -81,7 +82,7 @@ export async function Navbar() {
               href="/signin"
               className="inline-flex items-center gap-2 rounded-full bg-neutral-950 px-4 py-2 text-sm font-medium text-white shadow-sm transition hover:bg-neutral-800"
             >
-              Sign in with Google
+              {hasGoogleOAuth ? "Sign in with Google" : "Sign in"}
             </Link>
           )}
         </div>

@@ -1,11 +1,13 @@
-import { asc, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
+import { publicUsername } from "@/lib/usernames";
 import { ArrowLeft, BadgeCheck, CheckCircle2, Clock, MapPin, Star, Video } from "lucide-react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { BookingPanel } from "@/components/BookingPanel";
 import { db, ensureDbReady } from "@/db";
-import { celebrities, sessionSlots } from "@/db/schema";
+import { isInstant, availableSlots, instantMinutes } from "@/lib/offers";
+import { celebrities } from "@/db/schema";
 import type { CelebrityReview } from "@/db/seed-data";
 import { auth } from "@/lib/auth";
 
@@ -22,12 +24,10 @@ export default async function TalentDetailPage({
   const [celeb] = await db.select().from(celebrities).where(eq(celebrities.slug, slug)).limit(1);
   if (!celeb) notFound();
 
-  const slots = await db
-    .select()
-    .from(sessionSlots)
-    .where(eq(sessionSlots.celebrityId, celeb.id))
-    .orderBy(asc(sessionSlots.startsAt));
+  const slots = await availableSlots(celeb.id);
 
+  const hasInstant = slots.some(slot => isInstant(slot.id));
+  const busy = celeb.isLiveNow && !hasInstant;
   const session = await auth();
   const topics = JSON.parse(celeb.topicsJson || "[]") as string[];
   const reviews = JSON.parse(celeb.reviewsJson || "[]") as CelebrityReview[];
@@ -52,7 +52,7 @@ export default async function TalentDetailPage({
               {celeb.isLiveNow && (
                 <span className="absolute left-3 top-3 inline-flex items-center gap-1.5 rounded-full bg-rose-600 px-2.5 py-0.5 text-xs font-semibold text-white">
                   <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-                  Live today
+                  {busy ? "Busy now" : "Live today"}
                 </span>
               )}
             </div>
@@ -67,6 +67,7 @@ export default async function TalentDetailPage({
                 </h1>
                 <BadgeCheck className="h-6 w-6 text-sky-500 shrink-0" />
               </div>
+              <p className="text-sm text-neutral-500">@{publicUsername(celeb.name)}</p>
               <p className="mt-1.5 text-base text-neutral-600">{celeb.tagline}</p>
 
               <div className="mt-4 flex flex-wrap items-center gap-4 text-xs font-medium text-neutral-600">
@@ -80,7 +81,7 @@ export default async function TalentDetailPage({
                 </span>
                 <span className="inline-flex items-center gap-1">
                   <Clock className="h-3.5 w-3.5 text-neutral-400" />
-                  {celeb.sessionDurationMinutes} min · 1:1 video
+                  {hasInstant ? `${instantMinutes} min instant · ${celeb.sessionDurationMinutes} min scheduled` : `${celeb.sessionDurationMinutes} min · 1:1 video`}
                 </span>
               </div>
             </div>
@@ -129,7 +130,7 @@ export default async function TalentDetailPage({
                 <span className="text-xs font-bold text-neutral-400">03</span>
                 <p className="mt-1 text-sm font-semibold text-neutral-900">Join the live room</p>
                 <p className="mt-1 text-xs text-neutral-600">
-                  Click Enter Live Room from My Sessions to meet {celeb.name} face-to-face.
+                  For an instant demo, select Join Live after checkout. Your host is prerecorded.
                 </p>
               </div>
             </div>
@@ -142,7 +143,7 @@ export default async function TalentDetailPage({
                 <h2 className="text-base font-semibold text-neutral-950">Verified fan reviews</h2>
                 <span className="inline-flex items-center gap-1 text-xs font-medium text-neutral-500">
                   <Video className="h-3.5 w-3.5" />
-                  100% live 1:1 sessions
+                  1:1 sessions
                 </span>
               </div>
               <div className="mt-4 space-y-4">
@@ -162,13 +163,19 @@ export default async function TalentDetailPage({
 
         {/* Right column: Booking panel */}
         <div className="lg:col-span-5">
-          <BookingPanel
-            celebrityId={celeb.id}
+          {busy && (
+            <p className="mb-4 rounded-2xl bg-stone-100 p-4 text-sm">
+              This instant session is reserved. Already checking out?{" "}
+              <Link className="underline" href="/bookings">Resume in My Sessions</Link>
+            </p>
+          )}
+          {slots.length > 0 && <BookingPanel
             celebrityName={celeb.name}
             celebritySlug={celeb.slug}
-            durationMinutes={celeb.sessionDurationMinutes}
             slots={slots.map((s) => ({
               id: s.id,
+              instant: isInstant(s.id),
+              durationMinutes: (Date.parse(s.endsAt) - Date.parse(s.startsAt)) / 60_000,
               title: s.title,
               startsAt: s.startsAt,
               endsAt: s.endsAt,
@@ -176,7 +183,7 @@ export default async function TalentDetailPage({
               status: s.status,
             }))}
             isSignedIn={Boolean(session?.user?.id)}
-          />
+          />}
         </div>
       </div>
     </div>

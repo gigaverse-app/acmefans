@@ -6,6 +6,7 @@ import { StudioHostRooms } from "@/components/StudioHostRooms";
 import { StudioSlotForm } from "@/components/StudioSlotForm";
 import { db, ensureDbReady } from "@/db";
 import { celebrities } from "@/db/schema";
+import { canUseStudio } from "@/lib/studio-access";
 import { auth } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -20,6 +21,8 @@ export default async function StudioPage({
   if (!session?.user?.id) {
     redirect("/signin?callbackUrl=/studio");
   }
+
+  if (!canUseStudio(session.user)) redirect("/");
 
   const { error, settingUpCelebrity, retryAfter } = await searchParams;
   const parsedRetryAfter = retryAfter ? Number.parseInt(retryAfter, 10) : undefined;
@@ -36,7 +39,8 @@ export default async function StudioPage({
           Publish 1:1 Sessions &amp; Go Live
         </h1>
         <p className="mt-1.5 text-sm text-neutral-600">
-          Create new bookable paid 1:1 events for fans, or open the host green room directly.
+          List a 1:1 session or open the host green room. Free slots publish to TapIn now.
+          Paid slots publish at checkout so fans can apply ACMEFREE.
         </p>
       </div>
 
