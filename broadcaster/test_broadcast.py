@@ -3,11 +3,13 @@
 import asyncio
 import json
 import os
+import shutil
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, Mock, patch
 
+import av
 import broadcast
 
 
@@ -55,12 +57,15 @@ class WorkerTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             source = Path(folder) / "host.mp4"
             dest = Path(folder) / "copy.mp4"
-            source.write_bytes(b"test clip")
+            shutil.copyfile(Path(__file__).parent / "media" / "host.mp4", source)
             with patch.object(
                 broadcast, "__file__", str(Path(folder) / "broadcast.py")
             ):
                 broadcast.fetch_sample("snapshot://host.mp4", dest)
                 self.assertEqual(dest.read_bytes(), source.read_bytes())
+                with av.open(str(dest)) as clip:
+                    self.assertTrue(clip.streams.audio)
+                    self.assertTrue(clip.streams.video)
                 with self.assertRaisesRegex(ValueError, "HTTPS"):
                     broadcast.fetch_sample("snapshot://other.mp4", dest)
 
