@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import { and, eq, inArray, lte, ne, or } from "drizzle-orm";
 import { db, ensureDbReady } from "@/db";
 import { celebrities, bookings, ticketSessions as jobs } from "@/db/schema";
@@ -5,11 +6,19 @@ import { reconcile } from "@/lib/broadcast";
 
 export const maxDuration = 60;
 
+function authorizedCronRequest(request: Request, secret: string | undefined): boolean {
+  if (!secret) return false;
+  const presented = request.headers.get("authorization");
+  if (!presented) return false;
+  const expectedDigest = createHash("sha256").update(`Bearer ${secret}`).digest();
+  const presentedDigest = createHash("sha256").update(presented).digest();
+  return timingSafeEqual(expectedDigest, presentedDigest);
+}
+
 // Fallback when neither browser nor worker can finish a handoff. The lease
 // still applies when a scheduled sweep overlaps a webhook or an owner poll.
 export async function GET(request: Request) {
-  const secret = process.env.CRON_SECRET;
-  if (!secret || request.headers.get("authorization") !== "Bearer " + secret) {
+  if (!authorizedCronRequest(request, process.env.CRON_SECRET)) {
     return new Response(null, { status: 401 });
   }
   await ensureDbReady();
