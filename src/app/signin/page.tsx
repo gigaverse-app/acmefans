@@ -1,20 +1,21 @@
 import { ShieldCheck, Sparkles } from "lucide-react";
 import { redirect } from "next/navigation";
 
-import { auth, hasGoogleOAuth, signIn } from "@/lib/auth";
+import { auth, hasGoogleOAuth, signIn, signOut } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export default async function SignInPage({
   searchParams,
 }: {
-  searchParams: Promise<{ callbackUrl?: string }>;
+  searchParams: Promise<{ callbackUrl?: string; error?: string }>;
 }) {
-  const { callbackUrl } = await searchParams;
-  const safeCallback = callbackUrl && callbackUrl.startsWith("/") ? callbackUrl : "/";
+  const { callbackUrl, error } = await searchParams;
+  const safeCallback = typeof callbackUrl === "string" && /^\/(?![\/\\])/.test(callbackUrl) ? callbackUrl : "/";
+  const switching = error === "OAuthAccountNotLinked";
 
   const session = await auth();
-  if (session?.user?.id) {
+  if (session?.user?.id && !error) {
     redirect(safeCallback);
   }
 
@@ -33,11 +34,22 @@ export default async function SignInPage({
           </p>
         </div>
 
+        {error && (
+          <p role="alert" className="mb-5 rounded-xl bg-amber-50 px-4 py-3 text-sm leading-5 text-amber-950">
+            {switching
+              ? "This Google login belongs to another AcmeFans account. Choose a Google account to sign out of the previous session and continue. Your bookings stay with each account."
+              : "Google sign-in didn’t finish. Please try again."}
+          </p>
+        )}
+
         {hasGoogleOAuth ? (
           <form
             action={async () => {
               "use server";
-              await signIn("google", { redirectTo: safeCallback });
+              // Auth.js can still read a previous JWT that our session callback rejected.
+              // Start a fresh login so the callback never tries to link two accounts.
+              await signOut({ redirect: false, redirectTo: "/" });
+              await signIn("google", { redirectTo: safeCallback }, { prompt: "select_account" });
             }}
           >
             <button
@@ -62,7 +74,7 @@ export default async function SignInPage({
                   d="M12.255 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C18.205 1.19 15.495 0 12.255 0c-4.69 0-8.74 2.7-10.71 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
                 />
               </svg>
-              Continue with Google
+              {switching ? "Choose a Google account" : "Continue with Google"}
             </button>
           </form>
         ) : (
