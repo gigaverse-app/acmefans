@@ -6,6 +6,10 @@ Fans sign in once with **Google** on AcmeFans, apply the page banner promo code 
 
 ---
 
+## Developer API examples
+
+[Send a finished recording to OpusClip with n8n](examples/recording-to-opusclip/README.md) walks through signed webhooks, UTC project names, duplicate deliveries and safe retries. This standalone example is optional.
+
 ## Instant demos and scheduled sessions
 
 Google is the only fan sign-in provider. The app rejects unverified Google addresses and older demo sessions.
