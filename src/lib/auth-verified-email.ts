@@ -9,6 +9,7 @@ export interface GoogleOidcProfileLike {
 
 export interface TapInSessionUserLike {
   id: string;
+  username?: string;
   name?: string | null;
   email?: string | null;
   emailIsVerified?: boolean;
@@ -16,9 +17,10 @@ export interface TapInSessionUserLike {
 
 export interface TapInSignInUserInput {
   id: string;
+  username?: string;
   name: string;
-  email?: string;
-  emailVerified: boolean;
+  email: string;
+  emailVerified: true;
 }
 
 export function normalizeEmail(raw: string | null | undefined): string | undefined {
@@ -54,7 +56,7 @@ export function mapGoogleProfileToUser(profile: GoogleOidcProfileLike): {
  *
  * - Google OAuth sign-in: true strictly when Google's OIDC profile sets `email_verified === true`
  *   with a non-empty email.
- * - Any other sign-in provider (such as local Demo Fan credentials): always false.
+ * - Any other sign-in provider: always false.
  * - Subsequent token reads (no `provider`): preserve an already-verified boolean, defaulting to false.
  */
 export function resolveJwtEmailVerified(params: {
@@ -71,27 +73,23 @@ export function resolveJwtEmailVerified(params: {
   return params.previous === true;
 }
 
-/**
- * Convert an authenticated AcmeFans session user into the user input for TapIn's
- * `createSignInLink`. Only carries `email` when the session marked it verified by Google.
- */
+// Bare user IDs were bound to demo guests. TapIn preserves an existing binding
+// even when a trusted partner later sends a verified email.
+export function fanExternalId(userId: string) {
+  return `acmefans_fan_${userId}`;
+}
+
 export function tapInUserFromSession(user: TapInSessionUserLike): TapInSignInUserInput {
   const verifiedEmail = user.emailIsVerified === true ? normalizeEmail(user.email) : undefined;
+  if (!verifiedEmail) throw new Error("TapIn sign-in requires a verified email");
   // Everyone in the room sees this name, so never fall back to the email address.
   const name = user.name?.trim() || "AcmeFan";
 
-  if (verifiedEmail) {
-    return {
-      id: user.id,
-      name,
-      email: verifiedEmail,
-      emailVerified: true,
-    };
-  }
-
   return {
-    id: user.id,
+    id: fanExternalId(user.id),
     name,
-    emailVerified: false,
+    ...(user.username ? { username: user.username } : {}),
+    email: verifiedEmail,
+    emailVerified: true,
   };
 }

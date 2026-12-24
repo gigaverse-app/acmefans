@@ -9,7 +9,6 @@ import {
   createClientIdempotencyKey,
   usePendingCommunityRetry,
 } from "@/components/CommunitySetupNotice";
-import { CopyHostLinkButton } from "@/components/CopyHostLinkButton";
 import { useCoupon } from "@/components/CouponContext";
 import {
   COMMUNITY_SETUP_TIMED_OUT_MESSAGE,
@@ -18,6 +17,8 @@ import {
 import { formatSlotTime, formatUsd } from "@/lib/format";
 
 export interface BookableSlotOption {
+  instant: boolean;
+  durationMinutes: number;
   id: string;
   title: string;
   startsAt: string;
@@ -33,19 +34,15 @@ interface PendingBookingPayload {
 }
 
 interface BookingPanelProps {
-  celebrityId: string;
   celebrityName: string;
   celebritySlug: string;
-  durationMinutes: number;
   slots: BookableSlotOption[];
   isSignedIn: boolean;
 }
 
 export function BookingPanel({
-  celebrityId,
   celebrityName,
   celebritySlug,
-  durationMinutes,
   slots,
   isSignedIn,
 }: BookingPanelProps) {
@@ -75,6 +72,7 @@ export function BookingPanel({
     });
     const data = (await response.json().catch(() => ({}))) as {
       checkoutUrl?: string;
+      bookingId?: string;
       error?: string;
     };
 
@@ -86,7 +84,7 @@ export function BookingPanel({
       return { kind: "unauthorized" as const };
     }
 
-    if (!response.ok || !data.checkoutUrl) {
+    if (!response.ok || !data.checkoutUrl || !data.bookingId) {
       return {
         kind: "error" as const,
         error: data.error || "Could not start booking. Please try again.",
@@ -99,7 +97,6 @@ export function BookingPanel({
   const {
     pending,
     checking,
-    secondsRemaining,
     startWaiting,
     clearWaiting,
     checkNow,
@@ -179,7 +176,7 @@ export function BookingPanel({
       }
 
       clearWaiting();
-      // Redirect browser straight to ticket checkout (seamless SSO — zero separate signup)
+      // Checkout offers Join Live. A second tab joining as the same fan would evict it.
       window.location.assign(result.checkoutUrl);
     } catch {
       setBookingError("Network error while creating your booking.");
@@ -192,7 +189,7 @@ export function BookingPanel({
       <div className="flex items-baseline justify-between gap-2">
         <div>
           <p className="text-xs font-medium uppercase tracking-wider text-neutral-500">
-            Private {durationMinutes}-min 1:1
+            {selectedSlot?.durationMinutes}-min 1:1
           </p>
           <div className="mt-1 flex items-baseline gap-2">
             <span className="text-3xl font-bold tracking-tight text-neutral-950">
@@ -236,9 +233,9 @@ export function BookingPanel({
                 }`}
               >
                 <div>
-                  <p className="text-sm font-semibold">{dayLabel}</p>
+                  <p className="text-sm font-semibold">{slot.instant ? "Start after checkout" : dayLabel}</p>
                   <p className={`text-xs ${isSelected ? "text-neutral-300" : "text-neutral-500"}`}>
-                    {timeLabel} · {durationMinutes} min private video
+                    {slot.instant ? "Prerecorded host" : timeLabel} · {slot.durationMinutes} min video
                   </p>
                 </div>
                 <span
@@ -341,7 +338,6 @@ export function BookingPanel({
           <CommunitySetupNotice
             message={pending.message}
             detail={`Holding your 1:1 booking with ${celebrityName}. You'll continue to checkout automatically.`}
-            secondsRemaining={secondsRemaining}
             checking={checking}
             onCheckNow={checkNow}
             onCancel={clearWaiting}
@@ -367,7 +363,7 @@ export function BookingPanel({
           "Opening ticket checkout..."
         ) : !isSignedIn ? (
           <>
-            Sign in with Google to book
+            Sign in to book
             <ArrowRight className="h-4 w-4" />
           </>
         ) : finalPriceCents === 0 ? (
@@ -385,23 +381,11 @@ export function BookingPanel({
 
       <p className="mt-3 flex items-center justify-center gap-1.5 text-center text-xs text-neutral-500">
         <Lock className="h-3.5 w-3.5" />
-        Instant ticket &amp; live room access — no extra account required.
+        {selectedSlot?.instant
+          ? `Prerecorded host. Your ${selectedSlot.durationMinutes} minutes start when your ticket is confirmed.`
+          : "No extra account required."}
       </p>
 
-      {isSignedIn && (
-        <div className="mt-5 rounded-2xl border border-stone-200 bg-stone-50/70 p-4">
-          <p className="text-xs font-semibold text-neutral-900">
-            Test live 1:1 right now as Celebrity + Fan
-          </p>
-          <p className="mt-1 text-xs text-neutral-600">
-            Mint a 1-time host link as <strong>{celebrityName}</strong> (separate account), open it in an
-            Incognito window to go live, then join from <strong>My Sessions</strong> here.
-          </p>
-          <div className="mt-3 flex justify-end">
-            <CopyHostLinkButton celebrityId={celebrityId} celebrityName={celebrityName} />
-          </div>
-        </div>
-      )}
     </div>
   );
 }

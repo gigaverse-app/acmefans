@@ -1,11 +1,12 @@
 import { desc, eq } from "drizzle-orm";
-import { ArrowRight, Calendar, CheckCircle2, Clock, Sparkles, Video } from "lucide-react";
+import { ArrowRight, Calendar, CheckCircle2, Clock, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { redirect } from "next/navigation";
 
-import { CopyHostLinkButton } from "@/components/CopyHostLinkButton";
+import { SessionActions } from "@/components/SessionActions";
 import { db, ensureDbReady } from "@/db";
-import { bookings, celebrities, sessionSlots } from "@/db/schema";
+import { bookings, celebrities, sessionSlots, ticketSessions } from "@/db/schema";
+import { instantMinutes, isInstant } from "@/lib/offers";
 import { auth } from "@/lib/auth";
 import { formatSlotTime, formatUsd } from "@/lib/format";
 
@@ -29,10 +30,12 @@ export default async function BookingsPage({
       booking: bookings,
       celebrity: celebrities,
       slot: sessionSlots,
+      ticket: ticketSessions,
     })
     .from(bookings)
     .innerJoin(celebrities, eq(bookings.celebrityId, celebrities.id))
     .innerJoin(sessionSlots, eq(bookings.slotId, sessionSlots.id))
+    .leftJoin(ticketSessions, eq(bookings.id, ticketSessions.bookingId))
     .where(eq(bookings.userId, session.user.id))
     .orderBy(desc(bookings.createdAt));
 
@@ -42,7 +45,7 @@ export default async function BookingsPage({
         <div>
           <h1 className="text-3xl font-semibold tracking-tight text-neutral-950">My 1:1 Sessions</h1>
           <p className="mt-1.5 text-sm text-neutral-600">
-            Jump straight into your private live video room when it&apos;s time — no extra sign-in required.
+            Resume checkout or enter your room when the host is ready.
           </p>
         </div>
         <Link
@@ -80,9 +83,10 @@ export default async function BookingsPage({
         </div>
       ) : (
         <div className="mt-8 space-y-4">
-          {rows.map(({ booking, celebrity, slot }) => {
+          {rows.map(({ booking, celebrity, slot, ticket }) => {
             const time = formatSlotTime(slot.startsAt);
-            const isConfirmed = booking.status === "confirmed" || booking.status === "live";
+            const phase = ticket && ticket.deadline > Date.now() ? ticket.phase : "ended";
+            const isConfirmed = !!ticket?.purchaseId && phase !== "ended";
 
             return (
               <div
@@ -107,11 +111,11 @@ export default async function BookingsPage({
                       {isConfirmed ? (
                         <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-semibold text-emerald-700 ring-1 ring-emerald-200">
                           <CheckCircle2 className="h-3.5 w-3.5" />
-                          Ticket confirmed
+                          {booking.status === "ticket_issued" ? "Ticket issued · TapIn verifies access" : "Ticket confirmed"}
                         </span>
                       ) : (
                         <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-semibold text-amber-800 ring-1 ring-amber-200">
-                          Checkout pending
+                          {!ticket ? "Previous booking" : phase === "ended" ? "Session expired or ended" : "Checkout pending"}
                         </span>
                       )}
                     </div>
@@ -119,14 +123,14 @@ export default async function BookingsPage({
                     <div className="mt-2 flex flex-wrap items-center gap-4 text-xs text-neutral-500">
                       <span className="inline-flex items-center gap-1">
                         <Calendar className="h-3.5 w-3.5" />
-                        {time.fullLabel}
+                        {isInstant(slot.id) ? "Instant session · prerecorded host" : time.fullLabel}
                       </span>
                       <span className="inline-flex items-center gap-1">
                         <Clock className="h-3.5 w-3.5" />
-                        {celebrity.sessionDurationMinutes} min
+                        {isInstant(slot.id) ? instantMinutes : (Date.parse(slot.endsAt) - Date.parse(slot.startsAt)) / 60_000} min
                       </span>
                       <span>
-                        Paid:{" "}
+                        Ticket price{" "}
                         <strong className="text-neutral-900">{formatUsd(booking.finalPriceCents)}</strong>
                         {booking.couponCode && (
                           <span className="ml-1.5 rounded bg-emerald-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-emerald-700">
@@ -138,26 +142,7 @@ export default async function BookingsPage({
                   </div>
                 </div>
 
-                <div className="flex shrink-0 flex-col items-end gap-2">
-                  <div className="flex flex-wrap items-center justify-end gap-2">
-                    {booking.tapinScheduledEventId && (
-                      <a
-                        href={`/api/bookings/${booking.id}/join?mode=checkout`}
-                        className="inline-flex items-center gap-1.5 rounded-full border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-neutral-900 transition hover:border-neutral-900"
-                      >
-                        Ticket Checkout
-                      </a>
-                    )}
-                    <a
-                      href={`/api/bookings/${booking.id}/join`}
-                      className="inline-flex items-center gap-2 rounded-full bg-neutral-950 px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-neutral-800"
-                    >
-                      <Video className="h-4 w-4" />
-                      Enter Live Room
-                    </a>
-                  </div>
-                  <CopyHostLinkButton celebrityId={celebrity.id} celebrityName={celebrity.name} />
-                </div>
+                <SessionActions bookingId={booking.id} phase={phase} />
               </div>
             );
           })}

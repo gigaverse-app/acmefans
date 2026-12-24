@@ -1,14 +1,15 @@
 import { DrizzleAdapter } from "@auth/drizzle-adapter";
-import { and, eq, isNotNull, isNull } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 import NextAuth, { type DefaultSession } from "next-auth";
 import type { Provider } from "next-auth/providers";
-import Credentials from "next-auth/providers/credentials";
 import Google from "next-auth/providers/google";
 
 import { db, ensureDbReady } from "@/db";
+import { assignUsername } from "@/lib/usernames";
 import { accounts, sessions, users, verificationTokens } from "@/db/schema";
 import {
   type GoogleOidcProfileLike,
+  isGoogleProfileEmailVerified,
   mapGoogleProfileToUser,
   normalizeEmail,
   resolveJwtEmailVerified,
@@ -18,6 +19,7 @@ declare module "next-auth" {
   interface Session {
     user: {
       id: string;
+      username: string;
       emailIsVerified?: boolean;
     } & DefaultSession["user"];
   }
@@ -25,6 +27,7 @@ declare module "next-auth" {
 
 declare module "@auth/core/jwt" {
   interface JWT {
+    username?: string;
     emailIsVerified?: boolean;
   }
 }
@@ -32,9 +35,6 @@ declare module "@auth/core/jwt" {
 export const hasGoogleOAuth = Boolean(
   process.env.GOOGLE_CLIENT_ID?.trim() && process.env.GOOGLE_CLIENT_SECRET?.trim(),
 );
-
-export const demoAuthEnabled =
-  process.env.ENABLE_DEMO_AUTH === "true" || (!hasGoogleOAuth && process.env.NODE_ENV !== "production");
 
 const providers: Provider[] = [];
 
@@ -51,40 +51,6 @@ if (hasGoogleOAuth) {
   );
 }
 
-if (demoAuthEnabled) {
-  providers.push(
-    Credentials({
-      id: "demo-fan",
-      name: "Demo Fan Account",
-      credentials: {
-        name: { label: "Your name", type: "text", placeholder: "Alex Rivera" },
-        email: { label: "Email", type: "email", placeholder: "alex@example.com" },
-      },
-      async authorize(credentials) {
-        await ensureDbReady();
-        const rawEmail = typeof credentials?.email === "string" ? credentials.email.trim().toLowerCase() : "";
-        const rawName = typeof credentials?.name === "string" ? credentials.name.trim() : "";
-        const email = rawEmail || "fan@acmefans.demo";
-        const name = rawName || email.split("@")[0] || "AcmeFan";
-
-        const existing = await db.select().from(users).where(eq(users.email, email)).limit(1);
-        if (existing[0]) {
-          return {
-            id: existing[0].id,
-            name: existing[0].name ?? name,
-            email: existing[0].email ?? email,
-            image: existing[0].image,
-          };
-        }
-
-        const id = crypto.randomUUID();
-        await db.insert(users).values({ id, name, email });
-        return { id, name, email };
-      },
-    }),
-  );
-}
-
 export const { handlers, auth, signIn, signOut } = NextAuth({
   adapter: DrizzleAdapter(db, {
     usersTable: users,
@@ -92,14 +58,15 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
     sessionsTable: sessions,
     verificationTokensTable: verificationTokens,
   }),
-  // JWT sessions work seamlessly across both Google OAuth and local demo sign-in
-  // while still persisting every Google/Demo user permanently in Turso/SQLite.
   session: { strategy: "jwt" },
   providers,
   pages: {
     signIn: "/signin",
   },
   callbacks: {
+    async signIn({ account, profile }) {
+      return account?.provider === "google" && isGoogleProfileEmailVerified(profile);
+    },
     async jwt({ token, user, account, profile }) {
       if (user?.id) {
         token.sub = user.id;
@@ -112,38 +79,27 @@ export const { handlers, auth, signIn, signOut } = NextAuth({
         provider: account?.provider,
         profile: googleProfile,
       });
-      token.emailIsVerified = emailIsVerified;
+      // Reject legacy demo cookies as well as new unverified sessions.
+      const email = normalizeEmail(token.email);
+      if (!emailIsVerified || !token.sub || !email) return null;
+      token.emailIsVerified = true;
 
-      if (account?.provider === "google" && user?.id) {
-        if (emailIsVerified) {
-          const verifiedEmail = normalizeEmail(googleProfile?.email);
-          if (verifiedEmail) {
-            await ensureDbReady();
-            await db
-              .update(users)
-              .set({ emailVerified: new Date() })
-              .where(
-                and(
-                  eq(users.id, user.id),
-                  eq(users.email, verifiedEmail),
-                  isNull(users.emailVerified),
-                ),
-              );
-          }
-        } else {
-          await ensureDbReady();
-          await db
-            .update(users)
-            .set({ emailVerified: null })
-            .where(and(eq(users.id, user.id), isNotNull(users.emailVerified)));
-        }
+      if (account?.provider === "google" && normalizeEmail(googleProfile?.email) !== email) {
+        return null;
       }
-
+      if (user || !token.username) {
+        await ensureDbReady();
+        await db.update(users).set({ emailVerified: new Date() }).where(and(
+          eq(users.id, token.sub), eq(users.email, email), isNull(users.emailVerified),
+        ));
+        token.username = await assignUsername(token.sub, token.name ?? "");
+      }
       return token;
     },
     async session({ session, token }) {
-      if (session.user && token.sub) {
+      if (session.user && token.sub && typeof token.username === "string") {
         session.user.id = token.sub;
+        session.user.username = token.username;
         session.user.emailIsVerified = token.emailIsVerified === true;
       }
       return session;

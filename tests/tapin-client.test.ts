@@ -17,7 +17,8 @@ import { deterministicId } from "../src/lib/idempotency";
 import {
   createSignInLink,
   ensureCommunity,
-  ensureScheduledOneOnOneEvent,
+  ensureBookableWindow,
+  bookAvailableSlot,
   requireTapInApiKey,
   TapInError,
 } from "../src/lib/tapin";
@@ -56,7 +57,7 @@ describe("TapIn Developer API client", () => {
     assert.throws(() => requireTapInApiKey(), TapInError);
   });
 
-  test("provisions community, 1:1 scheduled event with $0 promo pass, and SSO checkout/live links", async () => {
+  test("provisions community, a Bookable slot and $0 ticket, and SSO checkout/live links", async () => {
     const requests: Array<{
       method: string;
       path: string;
@@ -84,21 +85,19 @@ describe("TapIn Developer API client", () => {
       if (url.pathname === "/v1/communities") {
         return send(201, { handle: "acmefans_elena_vance", name: "Elena Vance" });
       }
-      if (url.pathname === "/v1/communities/acmefans_elena_vance/scheduled-events") {
-        return send(201, {
-          scheduledEventId: "evt_elena_1",
-          title: "1:1 Live Session with Elena Vance",
-          tickets: [
-            { id: "tkt_paid", type: "interactive", name: "1:1 Private Session", price: 15000, attendanceLimit: 1 },
-            {
-              id: "tkt_free",
-              type: "interactive",
-              name: "1:1 Promo Pass (100% Off)",
-              price: 0,
-              attendanceLimit: 1,
-            },
-          ],
+      if (url.pathname.endsWith("/bookable-events") || url.pathname.endsWith("/bookable-events/123")) {
+        return send(200, {
+          id: "123", input: { communityHandle: "acmefans_elena_vance", openStageMode: true },
+          withdrawnAt: null, slots: [{
+            id: req.method === "POST" ? "rev:1" : "edited:7", eventId: "123",
+            start: "2030-01-01T23:50:00Z", end: "2030-01-02T00:05:00Z", status: "available",
+            capacity: 1, priceCents: 0, bookedCount: 0,
+          }],
         });
+      }
+      if (url.pathname.endsWith("/bookable-slots/rev%3A1/book")) return send(409, { detail: "availability_changed" });
+      if (url.pathname.endsWith("/bookable-slots/edited%3A7/book")) {
+        return send(200, { scheduledEventId: "evt_elena_1", ticketDefinitionId: "tkt_free" });
       }
       if (url.pathname === "/v1/communities/acmefans_elena_vance/sign-in-links") {
         return send(201, {
@@ -125,28 +124,24 @@ describe("TapIn Developer API client", () => {
       assert.equal(community.handle, "acmefans_elena_vance");
       assert.equal(community.setupStatus, "ready");
 
-      const event = await ensureScheduledOneOnOneEvent({
+      const offer = {
         communityHandle: community.handle,
-        idempotencyKey: "acmefans-slot-1",
         title: "1:1 Live Session with Elena Vance",
         description: "Private 1:1 session",
-        startTime: "2030-01-01T18:00:00Z",
-        endTime: "2030-01-01T18:15:00Z",
-        timezone: "America/New_York",
-        priceCents: 15000,
-      });
-      assert.deepEqual(event, {
-        scheduledEventId: "evt_elena_1",
-        paidTicketId: "tkt_paid",
-        freeTicketId: "tkt_free",
-      });
+        startsAt: "2030-01-01T23:50:00Z",
+        endsAt: "2030-01-02T00:05:00Z",
+        priceCents: 0,
+      };
+      const window = await ensureBookableWindow(offer);
+      const event = await bookAvailableSlot(offer, window);
+      assert.deepEqual(event, { scheduledEventId: "evt_elena_1", ticketDefinitionId: "tkt_free" });
 
       const checkoutLink = await createSignInLink({
         communityHandle: community.handle,
         user: { id: "google-user-42", name: "Alex Rivera" },
         role: "viewer",
         scheduledEventId: event.scheduledEventId,
-        ticketId: event.freeTicketId,
+        ticketId: event.ticketDefinitionId,
       });
       assert.equal(
         checkoutLink.url,
@@ -154,8 +149,21 @@ describe("TapIn Developer API client", () => {
       );
 
       assert.equal(requests[0].authorization, "Api-Key test-pat-key");
-      assert.equal(requests[1].idempotencyKey, "acmefans-slot-1");
-      assert.deepEqual(requests[2].body, {
+      assert.ok(requests[1].idempotencyKey);
+      assert.deepEqual(requests[1].body, {
+        title: offer.title, description: offer.description, currency: "USD", capacity: 1,
+        priceCents: 0, openStageMode: true,
+        availability: { startDate: "2030-01-01", timezone: "Etc/GMT+6", cadence: "once",
+          startTime: "17:50", endTime: "18:05", durationMinutes: 15 },
+      });
+      assert.deepEqual(requests.slice(1, 5).map(r => [r.method, r.path]), [
+        ["POST", "/v1/communities/acmefans_elena_vance/bookable-events"],
+        ["POST", "/v1/communities/acmefans_elena_vance/bookable-slots/rev%3A1/book"],
+        ["GET", "/v1/communities/acmefans_elena_vance/bookable-events/123"],
+        ["POST", "/v1/communities/acmefans_elena_vance/bookable-slots/edited%3A7/book"],
+      ]);
+      assert.equal(requests[2].body, null);
+      assert.deepEqual(requests[5].body, {
         user: { id: "google-user-42", firstName: "Alex", lastName: "Rivera" },
         role: "viewer",
         scheduledEventId: "evt_elena_1",
@@ -192,6 +200,7 @@ describe("TapIn Developer API client", () => {
         user: {
           id: "fan-1",
           name: "Ava Fan",
+          username: "ava2",
           email: "  Ava@Example.com  ",
           emailVerified: true,
         },
@@ -242,7 +251,7 @@ describe("TapIn Developer API client", () => {
       });
 
       assert.deepEqual(payloads[0], {
-        user: { id: "fan-1", firstName: "Ava", lastName: "Fan", email: "ava@example.com" },
+        user: { id: "fan-1", firstName: "Ava", lastName: "Fan", username: "ava2", email: "ava@example.com" },
         role: "viewer",
       });
       assert.deepEqual(payloads[1], {
@@ -469,7 +478,7 @@ describe("Verified Google email and idempotency helpers", () => {
       emailIsVerified: true,
     });
     assert.deepEqual(fan, {
-      id: "u1",
+      id: "acmefans_fan_u1",
       name: "Ava Fan",
       email: "ava@example.com",
       emailVerified: true,
@@ -484,17 +493,12 @@ describe("Verified Google email and idempotency helpers", () => {
     });
     assert.equal(unnamed.name, "AcmeFan");
 
-    const demoFan = tapInUserFromSession({
+    assert.throws(() => tapInUserFromSession({
       id: "u2",
       name: "Demo Fan",
       email: "demo@acmefans.demo",
       emailIsVerified: false,
-    });
-    assert.deepEqual(demoFan, {
-      id: "u2",
-      name: "Demo Fan",
-      emailVerified: false,
-    });
+    }), /verified email/i);
   });
 
   test("generates stable deterministic IDs and recognizes pending setup payloads", () => {

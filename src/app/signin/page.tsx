@@ -1,8 +1,7 @@
 import { ShieldCheck, Sparkles } from "lucide-react";
 import { redirect } from "next/navigation";
 
-import { DemoSignInForm } from "@/components/DemoSignInForm";
-import { auth, demoAuthEnabled, hasGoogleOAuth, signIn } from "@/lib/auth";
+import { auth, hasGoogleOAuth, signIn } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
@@ -30,7 +29,7 @@ export default async function SignInPage({
             Sign in to AcmeFans
           </h1>
           <p className="mt-1.5 text-sm text-neutral-600">
-            One account for booking 1:1 sessions and entering your private live video rooms.
+            One account for booking 1:1 sessions and entering your live video rooms.
           </p>
         </div>
 
@@ -77,23 +76,9 @@ export default async function SignInPage({
           </div>
         )}
 
-        {demoAuthEnabled && (
-          <div className="mt-6">
-            <div className="relative my-5 flex items-center justify-center">
-              <div className="absolute inset-0 flex items-center">
-                <span className="w-full border-t border-stone-200" />
-              </div>
-              <span className="relative bg-white px-3 text-xs font-medium text-neutral-400">
-                {hasGoogleOAuth ? "or local demo login" : "quick local demo login"}
-              </span>
-            </div>
-            <DemoSignInForm callbackUrl={safeCallback} />
-          </div>
-        )}
-
         <p className="mt-6 flex items-center justify-center gap-1.5 text-center text-xs text-neutral-500">
           <ShieldCheck className="h-3.5 w-3.5" />
-          Your account persists across sessions — no separate video login ever needed.
+          Your ticket and video room use the same sign-in.
         </p>
       </div>
     </div>

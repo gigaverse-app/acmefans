@@ -2,26 +2,14 @@
  * Server-only TapIn Developer API client.
  *
  * AcmeFans uses the TapIn Developer API for all community provisioning,
- * 1:1 scheduled-event ticketing, and invisible single-sign-on links
+ * Bookable 1:1 sessions, and invisible single-sign-on links
  * (checkout + live rooms). There is no mock or sandbox fallback.
  */
 
+import { z } from "zod";
 import { normalizeEmail } from "@/lib/auth-verified-email";
 import { DEFAULT_COMMUNITY_SETUP_RETRY_SECONDS } from "@/lib/community-setup";
-
-export interface TapInTicket {
-  id: string;
-  type: "interactive" | "view_only";
-  name: string;
-  price: number;
-  attendanceLimit: number;
-}
-
-export interface TapInScheduledEvent {
-  scheduledEventId: string;
-  title: string;
-  tickets: TapInTicket[];
-}
+import { deterministicId } from "@/lib/idempotency";
 
 export interface TapInSignInLink {
   url: string;
@@ -113,6 +101,7 @@ async function tapinRawRequest<T>(
     },
     body: body !== undefined ? JSON.stringify(body) : undefined,
     cache: "no-store",
+    signal: AbortSignal.timeout(30_000),
   });
 
   if (!response.ok) {
@@ -253,77 +242,102 @@ export async function ensureCommunity(params: {
   }
 }
 
-/**
- * Provision a 1:1 scheduled event on TapIn with interactive ticketing.
- *
- * Includes both the full-price paid 1:1 ticket (when a Stripe connected account
- * is enabled) and a $0 promo pass ticket (price: 0) so the ACMEFREE 100%-off
- * banner coupon can nullify checkout cost to $0 via TapIn's zero-price ticket claim.
- */
-export async function ensureScheduledOneOnOneEvent(params: {
+interface Offer {
   communityHandle: string;
-  idempotencyKey: string;
   title: string;
   description: string;
-  startTime: string;
-  endTime: string;
-  timezone: string;
+  startsAt: string;
+  endsAt: string;
   priceCents: number;
-  freeOnly?: boolean;
-}): Promise<{
-  scheduledEventId: string;
-  paidTicketId: string | null;
-  freeTicketId: string | null;
-}> {
-  const tickets = params.freeOnly
-    ? [
-        {
-          type: "interactive",
-          name: "1:1 Promo Pass (100% Off)",
-          description: "Private 1:1 live video session — $0 with promo code",
-          price: 0,
-          attendanceLimit: 1,
-        },
-      ]
-    : [
-        {
-          type: "interactive",
-          name: "1:1 Private Session",
-          description: "Private 1:1 live video session",
-          price: params.priceCents,
-          attendanceLimit: 1,
-        },
-        {
-          type: "interactive",
-          name: "1:1 Promo Pass (100% Off)",
-          description: "Private 1:1 live video session — $0 with promo code",
-          price: 0,
-          attendanceLimit: 1,
-        },
-      ];
+}
 
-  const created = await tapinRequest<TapInScheduledEvent>(
-    "POST",
-    `/v1/communities/${encodeURIComponent(params.communityHandle)}/scheduled-events`,
-    {
-      title: params.title,
-      description: params.description,
-      startTime: params.startTime,
-      endTime: params.endTime,
-      timezone: params.timezone,
-      tickets,
-    },
-    { "Idempotency-Key": params.idempotencyKey },
-  );
+const identifier = z.string().min(1);
+const bookableWindow = z.object({
+  id: identifier,
+  input: z.object({ communityHandle: identifier, openStageMode: z.boolean().nullish() }),
+  withdrawnAt: z.string().nullish(),
+  slots: z.array(z.object({
+    id: identifier, eventId: identifier, start: z.string().datetime({ offset: true }),
+    end: z.string().datetime({ offset: true }), capacity: z.number(), priceCents: z.number(),
+    status: z.string(), bookedCount: z.number(),
+  })),
+});
+type BookableWindow = z.infer<typeof bookableWindow>;
 
-  const paid = created.tickets.find((t) => t.price > 0) ?? null;
-  const free = created.tickets.find((t) => t.price === 0) ?? null;
+function bookablePath(handle: string) {
+  return `/v1/communities/${encodeURIComponent(handle)}/bookable-events`;
+}
 
+// TapIn takes minute-precision wall times on one calendar day. A fixed-offset
+// zone preserves the same instants when a session would span midnight UTC.
+function availabilityRule(offer: Offer) {
+  const start = Date.parse(offer.startsAt);
+  const end = Date.parse(offer.endsAt);
+  const crossesMidnight = new Date(start).getUTCDate() !== new Date(end).getUTCDate();
+  const local = (time: number) => new Date(time - (crossesMidnight ? 6 * 3600_000 : 0)).toISOString();
   return {
-    scheduledEventId: created.scheduledEventId,
-    paidTicketId: paid?.id ?? null,
-    freeTicketId: free?.id ?? null,
+    startDate: local(start).slice(0, 10), timezone: crossesMidnight ? "Etc/GMT+6" : "UTC",
+    cadence: "once", startTime: local(start).slice(11, 16), endTime: local(end).slice(11, 16),
+    durationMinutes: (end - start) / 60_000,
   };
+}
+
+function availableSlot(offer: Offer, window: BookableWindow) {
+  const slot = window.slots.find(slot => Date.parse(slot.start) === Date.parse(offer.startsAt));
+  if (window.input.communityHandle !== offer.communityHandle || window.input.openStageMode === false ||
+      window.withdrawnAt || !slot || slot.eventId !== window.id || slot.status !== "available" ||
+      slot.capacity !== 1 || slot.bookedCount !== 0 || slot.priceCents !== offer.priceCents ||
+      Date.parse(slot.end) !== Date.parse(offer.endsAt)) {
+    throw new TapInError(409, "This session changed or is no longer available.");
+  }
+  return slot;
+}
+
+export async function checkBookableTime(offer: Offer) {
+  // A window can start before the proposed session and still overlap it.
+  const query = new URLSearchParams({
+    from: new Date(Date.parse(offer.startsAt) - 86_400_000).toISOString(), to: offer.endsAt,
+  });
+  const { events } = z.object({ events: z.array(bookableWindow) }).parse(
+    await tapinRequest("GET", `${bookablePath(offer.communityHandle)}?${query}`),
+  );
+  if (events.some(window => window.slots.some(slot =>
+    slot.status !== "cancelled" && Date.parse(slot.end) > Date.parse(offer.startsAt) &&
+    Date.parse(slot.start) < Date.parse(offer.endsAt)))) {
+    throw new TapInError(409, "This time overlaps an existing Bookable session.");
+  }
+}
+
+export async function ensureBookableWindow(offer: Offer, availabilityId?: string) {
+  const path = bookablePath(offer.communityHandle);
+  // One window per community/start, even across checkout retries or competing discounts.
+  const key = deterministicId("acmefans", `${offer.communityHandle}:${Date.parse(offer.startsAt)}`, 32);
+  const data = availabilityId
+    ? await tapinRequest("GET", `${path}/${encodeURIComponent(availabilityId)}`)
+    : await tapinRequest("POST", path, {
+        title: offer.title, description: offer.description, currency: "USD", capacity: 1,
+        priceCents: offer.priceCents, openStageMode: true, availability: availabilityRule(offer),
+      }, { "Idempotency-Key": key });
+  const window = bookableWindow.parse(data);
+  if (availabilityId && window.id !== availabilityId) throw new TapInError(409, "Bookable window changed.");
+  return { id: window.id, slot: availableSlot(offer, window) };
+}
+
+export async function bookAvailableSlot(offer: Offer, window: Awaited<ReturnType<typeof ensureBookableWindow>>) {
+  const prepare = (id: string) => tapinRequest("POST",
+    `/v1/communities/${encodeURIComponent(offer.communityHandle)}/bookable-slots/${encodeURIComponent(id)}/book`);
+  const { slot } = window;
+  let result: unknown;
+  try {
+    result = await prepare(slot.id);
+  } catch (error) {
+    if (!(error instanceof TapInError && error.status === 409)) throw error;
+    // An edit can replace a free slot's opaque ID. Never move the fan to another time or price.
+    const { slot: next } = await ensureBookableWindow(offer, window.id);
+    if (next.id === slot.id) throw error;
+    result = await prepare(next.id);
+  }
+  return z.object({ scheduledEventId: identifier, ticketDefinitionId: identifier }).parse(result);
 }
 
 /**
@@ -339,6 +353,7 @@ export async function createSignInLink(params: {
   user: {
     id: string;
     name: string;
+    username?: string;
     email?: string | null;
     emailVerified?: boolean;
   };
@@ -355,6 +370,7 @@ export async function createSignInLink(params: {
 
   const userPayload: Record<string, string> = {
     id: params.user.id,
+    ...(params.user.username ? { username: params.user.username } : {}),
     firstName,
     ...(lastName ? { lastName } : {}),
     ...(verifiedEmail ? { email: verifiedEmail } : {}),
@@ -378,4 +394,41 @@ export async function createSignInLink(params: {
     url: rewriteWebOrigin(link.url),
     expiresAt: link.expiresAt,
   };
+}
+
+interface EventRef {
+  communityHandle: string;
+  eventId: string;
+}
+
+function eventPath({ communityHandle, eventId }: EventRef) {
+  return `/v1/communities/${encodeURIComponent(communityHandle)}/scheduled-events/${encodeURIComponent(eventId)}`;
+}
+
+export async function eventIsLive(ref: EventRef) {
+  const event = await tapinRequest<{ scheduledEventId: string; status: string }>("GET", eventPath(ref));
+  return event.scheduledEventId === ref.eventId && event.status === "STARTED";
+}
+
+// Full talent accounts are provisioned once through trusted sign-in. The legacy
+// acmefans_host_ IDs are already bound to demo guests and cannot be upgraded by SSO.
+export function talentExternalId(celebrityId: string) {
+  return `acmefans_talent_${celebrityId}`;
+}
+
+export async function startBroadcast(ref: EventRef, celebrity: { id: string; name: string }) {
+  const data = await tapinRequest("POST", eventPath(ref) + "/broadcast/start", {
+    host: { id: talentExternalId(celebrity.id), firstName: celebrity.name }, openStageMode: true,
+  });
+  return z.object({
+    scheduledEventId: z.literal(ref.eventId),
+    roomId: z.string().min(1),
+    livekitUrl: z.string().url().startsWith("wss://"),
+    token: z.string().min(1),
+    expiresAt: z.string().refine(value => Date.parse(value) > Date.now()),
+  }).parse(data);
+}
+
+export async function endBroadcast(ref: EventRef, roomId: string) {
+  await tapinRequest("POST", eventPath(ref) + "/broadcast/end", { roomId });
 }

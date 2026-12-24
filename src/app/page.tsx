@@ -3,7 +3,8 @@ import { ShieldCheck, Sparkles, Video } from "lucide-react";
 
 import { MarketplaceGrid, type MarketplaceCelebrity } from "@/components/MarketplaceGrid";
 import { db, ensureDbReady } from "@/db";
-import { celebrities, sessionSlots } from "@/db/schema";
+import { availableSlots, instantMinutes, isInstant } from "@/lib/offers";
+import { celebrities } from "@/db/schema";
 
 export const dynamic = "force-dynamic";
 
@@ -11,11 +12,12 @@ export default async function HomePage() {
   await ensureDbReady();
 
   const allCelebrities = await db.select().from(celebrities).orderBy(asc(celebrities.name));
-  const allSlots = await db.select().from(sessionSlots).orderBy(asc(sessionSlots.startsAt));
+  const allSlots = await availableSlots();
 
+  const instant = new Set(allSlots.filter(s => isInstant(s.id)).map(s => s.celebrityId));
   const nextSlotByCelebrity = new Map<string, string>();
   for (const slot of allSlots) {
-    if (slot.status === "open" && !nextSlotByCelebrity.has(slot.celebrityId)) {
+    if (!nextSlotByCelebrity.has(slot.celebrityId)) {
       nextSlotByCelebrity.set(slot.celebrityId, slot.startsAt);
     }
   }
@@ -33,9 +35,10 @@ export default async function HomePage() {
       location: celeb.location,
       rating: celeb.rating,
       reviewCount: celeb.reviewCount,
-      sessionDurationMinutes: celeb.sessionDurationMinutes,
+      sessionDurationMinutes: instant.has(celeb.id) ? instantMinutes : celeb.sessionDurationMinutes,
       priceCents: celeb.priceCents,
       isLiveNow: celeb.isLiveNow,
+      busy: celeb.isLiveNow && !instant.has(celeb.id),
       nextSlotIso: nextSlotByCelebrity.get(celeb.id) ?? null,
     }));
 
@@ -45,15 +48,15 @@ export default async function HomePage() {
       <section className="mb-12 max-w-3xl">
         <div className="mb-4 inline-flex items-center gap-2 rounded-full border border-stone-200 bg-white px-3.5 py-1 text-xs font-medium text-neutral-700 shadow-xs">
           <span className="h-2 w-2 rounded-full bg-emerald-500" />
-          Private 1:1 live video sessions · Instant access
+          1:1 live video sessions · Instant access
         </div>
         <h1 className="text-4xl font-semibold tracking-tight text-neutral-950 sm:text-5xl leading-[1.08]">
           Meet your favorite celebrities,{" "}
           <span className="text-neutral-500">live one-on-one.</span>
         </h1>
         <p className="mt-4 text-base text-neutral-600 sm:text-lg leading-relaxed">
-          Book a private 15- or 20-minute video session with Grammy-nominated artists, champions, chefs,
-          and creators. Sign in once with Google — your ticket and live room open automatically.
+          Try a {instantMinutes}-minute instant demo with a prerecorded host or book a 15- or 20-minute
+          session for later. For an instant demo, claim your ticket and select Join Live.
         </p>
 
         <div className="mt-6 flex flex-wrap gap-5 text-xs font-medium text-neutral-600">
@@ -63,7 +66,7 @@ export default async function HomePage() {
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Video className="h-4 w-4 text-neutral-900" />
-            1-click private HD video room
+            1-click HD video room
           </span>
           <span className="inline-flex items-center gap-1.5">
             <Sparkles className="h-4 w-4 text-neutral-900" />
