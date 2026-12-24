@@ -9,6 +9,7 @@ Object.assign(process.env, {
   TURSO_DATABASE_URL: "file::memory:?cache=shared",
   TAPIN_API_KEY: "test", TAPIN_API_URL: "https://test.invalid",
   TAPIN_WEBHOOK_SECRET: secret, ACME_BROADCAST_SNAPSHOT_ID: "snap_test",
+  ACME_BROADCAST_MEDIA_URL: "",
   ACME_APP_URL: "https://acme.invalid",
 });
 mock.module("@/lib/auth", () => ({ auth: async () => ({ user }) }));
@@ -255,6 +256,7 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   expect(deadline).toBeLessThanOrEqual(Date.now() + 300_000);
   expect((await db.select().from(bookings))[0].status).toBe("confirmed");
   expect(workers).toHaveLength(1);
+  expect(workers[0].env.MEDIA_URL).toBe("snapshot://host.mp4");
   expect(await busy()).toBe(false);
   interruptLaunch = false;
   await db.update(ticketSessions).set({ leaseUntil: 0 });
@@ -266,6 +268,7 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   expect(detached).toBe(true);
   expect(args).toEqual(["/vercel/sandbox/broadcast.py"]);
   expect(env.LIVEKIT_TOKEN).toBe("short");
+  expect(env.MEDIA_URL).toBe("snapshot://host.mp4");
   expect(Number(env.DURATION_SECONDS)).toBeLessThanOrEqual(300);
   expect(env.DEADLINE_MS).toBe(String(deadline));
   expect(env.TAPIN_API_KEY).toBeUndefined();
