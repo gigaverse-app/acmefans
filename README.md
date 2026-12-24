@@ -55,12 +55,12 @@ Use separate Turso databases and webhook endpoints for each environment. Keep cr
 | `TAPIN_WEBHOOK_SECRET` | Svix endpoint signing secret for `POST /api/webhooks/tapin`. Subscribe to `ticket.fulfilled`. |
 | `ACME_APP_URL` | Public HTTPS origin reachable by workers. Defaults to `AUTH_URL`. |
 | `ACME_BROADCAST_SNAPSHOT_ID` | Vercel Sandbox snapshot containing `/vercel/sandbox/.venv/bin/python` and `/vercel/sandbox/broadcast.py`. Configure Vercel OIDC for the project. |
-| `ACME_BROADCAST_MEDIA_URL` | Direct HTTPS URL or `snapshot://host.mp4` for a bundled clip. Defaults to the sample recording. |
+| `ACME_BROADCAST_MEDIA_URL` | Defaults to `snapshot://host.mp4` in the worker. Set a direct HTTPS URL to override the bundled clip. |
 | `CRON_SECRET` | Bearer secret for `GET /api/broadcast/recover`. Configure a scheduler to call it regularly, for example once a minute. Scheduling is external to the app. |
 
 ### Prepare the media worker
 
-From the root of the linked Vercel project, use a fresh sandbox for each worker revision. Keep credentials out of the snapshot. For a private clip, copy the MP4 into the sandbox before taking the snapshot and set `ACME_BROADCAST_MEDIA_URL=snapshot://host.mp4`. The worker reads only that filename. Changing the bundled clip requires a new snapshot.
+The AcmeFans dev demo uses the Poppy clip bundled as `/vercel/sandbox/host.mp4`. Keep the MP4 and credentials out of Git. From the linked project, set `HOST_MP4` to the local file you want to use. Create a fresh snapshot whenever the clip or worker changes. A missing bundled file fails the launch so a different performer cannot appear silently.
 
 ```sh
 uv run --no-project --python 3.12 --with-requirements broadcaster/requirements.txt python -B -m unittest discover -s broadcaster
@@ -70,8 +70,9 @@ vercel sandbox exec "$name" -- bash -lc 'mkdir -p /vercel/sandbox && cd /vercel/
 vercel sandbox write "$name" /vercel/sandbox/requirements.txt < broadcaster/requirements.txt
 vercel sandbox write "$name" /vercel/sandbox/broadcast.py < broadcaster/broadcast.py
 vercel sandbox exec "$name" -- bash -lc 'cd /vercel/sandbox && uv pip install --no-cache -r requirements.txt && .venv/bin/python -c "import broadcast"'
-# Optional, for a bundled clip only
-# vercel sandbox cp /path/to/clip.mp4 "${name}:/vercel/sandbox/host.mp4"
+vercel sandbox cp "${HOST_MP4:?Set HOST_MP4 to your clip}" "${name}:/vercel/sandbox/host.mp4"
+# Compare this digest to the local file before deploying.
+vercel sandbox exec "$name" -- sha256sum /vercel/sandbox/host.mp4
 vercel sandbox snapshot --stop "$name"
 ```
 

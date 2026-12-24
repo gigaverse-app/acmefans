@@ -6,7 +6,7 @@ import { db } from "@/db";
 import { bookings, celebrities, ticketSessions as jobs, type TicketSession } from "@/db/schema";
 import { endBroadcast, startBroadcast } from "@/lib/tapin";
 
-const sample = "https://gigaverse-dev-static.s3.us-east-1.amazonaws.com/load-test/talking-heads/landscape/woman-checking-phone-test-sound.mp4";
+const bundledHost = "snapshot://host.mp4";
 const leaseMs = 90_000;
 const hash = (token: string) => createHash("sha256").update(token).digest("hex");
 
@@ -94,7 +94,7 @@ export async function reconcile(bookingId: string) {
       ROOM_ID: room.roomId, SCHEDULED_EVENT_ID: claim.eventId,
       DEADLINE_MS: String(launch.deadline),
       DURATION_SECONDS: String(Math.ceil((launch.deadline - Date.now()) / 1000)),
-      MEDIA_URL: process.env.ACME_BROADCAST_MEDIA_URL || sample,
+      MEDIA_URL: process.env.ACME_BROADCAST_MEDIA_URL?.trim() || bundledHost,
       CALLBACK_URL: new URL(`/api/broadcast/${bookingId}/callback`, origin).href,
       CALLBACK_TOKEN: token,
     },
