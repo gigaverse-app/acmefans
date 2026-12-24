@@ -2,16 +2,15 @@ import { afterAll, expect, mock, test } from "bun:test";
 import { eq } from "drizzle-orm";
 import { NextRequest } from "next/server";
 import { Webhook } from "svix";
+import { user } from "./auth-fixture";
 
 const secret = "whsec_" + Buffer.from("test-only-secret").toString("base64");
-const user = { id: "buyer", name: "A Fan", username: "a_fan2", email: "fan@example.invalid", emailIsVerified: true };
 Object.assign(process.env, {
   TURSO_DATABASE_URL: "file::memory:?cache=shared",
   TAPIN_API_KEY: "test", TAPIN_API_URL: "https://test.invalid",
   TAPIN_WEBHOOK_SECRET: secret, ACME_BROADCAST_SNAPSHOT_ID: "snap_test",
   ACME_APP_URL: "https://acme.invalid",
 });
-mock.module("@/lib/auth", () => ({ auth: async () => ({ user }) }));
 const { db, ensureDbReady, libsqlClient } = await import("@/db");
 const { ticketSessions, bookings, users, sessionSlots, celebrities } = await import("@/db/schema");
 const { POST: book } = await import("@/app/api/bookings/route");
