@@ -410,8 +410,9 @@ export async function eventIsLive(ref: EventRef) {
   return event.scheduledEventId === ref.eventId && event.status === "STARTED";
 }
 
-// Full talent accounts are provisioned once through trusted sign-in. The legacy
-// acmefans_host_ IDs are already bound to demo guests and cannot be upgraded by SSO.
+// Operators can pre-provision full talent accounts once via trusted sign-in with a verified email
+// (automated go-live celebrity persona and broadcast/start omit email and otherwise create guests).
+// Legacy acmefans_host_ IDs are already bound to demo guests and cannot be upgraded by SSO.
 export function talentExternalId(celebrityId: string) {
   return `acmefans_talent_${celebrityId}`;
 }

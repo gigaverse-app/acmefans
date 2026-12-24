@@ -7,6 +7,7 @@ const secret = "whsec_" + Buffer.from("test-only-secret").toString("base64");
 const user = { id: "buyer", name: "A Fan", username: "a_fan2", email: "fan@example.invalid", emailIsVerified: true };
 Object.assign(process.env, {
   TURSO_DATABASE_URL: "file::memory:?cache=shared",
+  CRON_SECRET: "recovery-test",
   TAPIN_API_KEY: "test", TAPIN_API_URL: "https://test.invalid",
   TAPIN_WEBHOOK_SECRET: secret, ACME_BROADCAST_SNAPSHOT_ID: "snap_test",
   ACME_BROADCAST_MEDIA_URL: "",
@@ -301,11 +302,34 @@ test("only signed, matched fulfillment can launch a host and admit the buyer to 
   expect((await join()).headers.get("location")).toContain("/bookings");
 });
 
+const { GET: recover } = await import("@/app/api/broadcast/recover/route");
+
+function sweep(authorization?: string) {
+  return recover(new Request("https://acme.invalid", {
+    headers: authorization === undefined ? {} : { authorization },
+  }));
+}
+
+test("recovery refuses a missing cron secret even with a matching-looking header", async () => {
+  const previous = process.env.CRON_SECRET;
+  try {
+    delete process.env.CRON_SECRET;
+    expect((await sweep("Bearer undefined")).status).toBe(401);
+    process.env.CRON_SECRET = "";
+    expect((await sweep("Bearer ")).status).toBe(401);
+  } finally {
+    if (previous === undefined) delete process.env.CRON_SECRET;
+    else process.env.CRON_SECRET = previous;
+  }
+});
+
+test("recovery requires the exact bearer token before sweeping bookings", async () => {
+  for (const header of [undefined, "Basic recovery-test", "Bearer wrong", "Bearer recovery-tesz", "Bearer recovery-test-extra"]) {
+    expect((await sweep(header)).status).toBe(401);
+  }
+});
+
 test("expired checkout cannot launch on late delivery and private recovery closes abandoned rooms", async () => {
-  const { GET: recover } = await import("@/app/api/broadcast/recover/route");
-  const sweep = (token: string) => recover(new Request("https://acme.invalid", { headers: { authorization: "Bearer " + token } }));
-  process.env.CRON_SECRET = "recovery-test";
-  expect((await sweep("wrong")).status).toBe(401);
   await db.delete(bookings);
   const [slot] = await availableSlots(talent.id);
   const res = await book(request(slot.id));
@@ -325,11 +349,11 @@ test("expired checkout cannot launch on late delivery and private recovery close
   expect(workers).toHaveLength(before + 1);
   await db.update(ticketSessions).set({ deadline: Date.now() - 1 });
   failStop = true;
-  expect((await sweep("recovery-test")).status).toBe(503);
+  expect((await sweep("Bearer recovery-test")).status).toBe(503);
   expect((await db.select().from(ticketSessions))[0].phase).toBe("ending");
   expect((await availableSlots(talent.id)).some(s => isInstant(s.id))).toBe(false);
   failStop = false;
-  expect((await sweep("recovery-test")).status).toBe(200);
+  expect((await sweep("Bearer recovery-test")).status).toBe(200);
   expect((await db.select().from(ticketSessions))[0].phase).toBe("ended");
   expect(stopped).toContain("sandbox-" + before);
 });
