@@ -13,7 +13,7 @@ Object.assign(process.env, {
   ACME_BROADCAST_MEDIA_URL: "",
   ACME_APP_URL: "https://acme.invalid",
 });
-const { db, ensureDbReady, libsqlClient } = await import("@/db");
+const { db, ensureDbReady } = await import("@/db");
 const { ticketSessions, bookings, users, sessionSlots, celebrities } = await import("@/db/schema");
 const { POST: book } = await import("@/app/api/bookings/route");
 const { POST: publish } = await import("@/app/api/studio/slots/route");
@@ -80,7 +80,6 @@ globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: Request
 
 afterAll(() => {
   globalThis.fetch = originalFetch;
-  libsqlClient.close();
 });
 
 const request = (slotId: string, key = "one") => new NextRequest("https://acme.invalid/api/bookings", {
