@@ -26,6 +26,7 @@ export interface TapInCommunityResult {
 }
 
 interface TapInCommunityApiBody {
+  id?: string;
   handle?: string;
   name?: string;
   setupStatus?: "ready" | "pending" | "failed";
@@ -144,18 +145,24 @@ async function tapinRequest<T>(
 
 /** One of the communities this API key can use, or undefined when the handle belongs to someone else. */
 async function findOwnCommunity(handle: string): Promise<TapInCommunityApiBody | undefined> {
-  let cursor: string | null | undefined;
-  do {
-    const query = cursor ? `?limit=100&cursor=${encodeURIComponent(cursor)}` : "?limit=100";
-    const page = await tapinRequest<{ items: TapInCommunityApiBody[]; nextCursor?: string | null }>(
-      "GET",
-      `/v1/communities${query}`,
-    );
-    const match = page.items.find((c) => c.handle?.toLowerCase() === handle.toLowerCase());
-    if (match) return match;
-    cursor = page.nextCursor;
-  } while (cursor);
-  return undefined;
+  const { items } = await tapinRequest<{ items: TapInCommunityApiBody[] }>(
+    "GET",
+    `/v1/communities?handle=${encodeURIComponent(handle)}`,
+  );
+  return items[0];
+}
+
+const communityIds = new Map<string, string>();
+
+/**
+ * The API path of a community. TapIn addresses it by a permanent ID, and AcmeFans knows it by the
+ * handle it created it with, so look the ID up once per process. An ID never changes.
+ */
+async function communityPath(handle: string): Promise<string> {
+  const id = communityIds.get(handle) ?? (await findOwnCommunity(handle))?.id;
+  if (!id) throw new TapInError(404, "This community is not available to AcmeFans.");
+  communityIds.set(handle, id);
+  return `/v1/communities/${encodeURIComponent(id)}`;
 }
 
 /**
@@ -253,20 +260,16 @@ interface Offer {
 
 const identifier = z.string().min(1);
 const bookableWindow = z.object({
-  id: identifier,
-  input: z.object({ communityHandle: identifier, openStageMode: z.boolean().nullish() }),
+  availabilityId: identifier,
+  input: z.object({ openStageMode: z.boolean().nullish() }),
   withdrawnAt: z.string().nullish(),
   slots: z.array(z.object({
-    id: identifier, eventId: identifier, start: z.string().datetime({ offset: true }),
+    slotId: identifier, availabilityId: identifier, start: z.string().datetime({ offset: true }),
     end: z.string().datetime({ offset: true }), capacity: z.number(), priceCents: z.number(),
     status: z.string(), bookedCount: z.number(),
   })),
 });
 type BookableWindow = z.infer<typeof bookableWindow>;
-
-function bookablePath(handle: string) {
-  return `/v1/communities/${encodeURIComponent(handle)}/bookable-events`;
-}
 
 // TapIn takes minute-precision wall times on one calendar day. A fixed-offset
 // zone preserves the same instants when a session would span midnight UTC.
@@ -284,8 +287,8 @@ function availabilityRule(offer: Offer) {
 
 function availableSlot(offer: Offer, window: BookableWindow) {
   const slot = window.slots.find(slot => Date.parse(slot.start) === Date.parse(offer.startsAt));
-  if (window.input.communityHandle !== offer.communityHandle || window.input.openStageMode === false ||
-      window.withdrawnAt || !slot || slot.eventId !== window.id || slot.status !== "available" ||
+  if (window.input.openStageMode === false || window.withdrawnAt || !slot ||
+      slot.availabilityId !== window.availabilityId || slot.status !== "available" ||
       slot.capacity !== 1 || slot.bookedCount !== 0 || slot.priceCents !== offer.priceCents ||
       Date.parse(slot.end) !== Date.parse(offer.endsAt)) {
     throw new TapInError(409, "This session changed or is no longer available.");
@@ -299,7 +302,7 @@ export async function checkBookableTime(offer: Offer) {
     from: new Date(Date.parse(offer.startsAt) - 86_400_000).toISOString(), to: offer.endsAt,
   });
   const { events } = z.object({ events: z.array(bookableWindow) }).parse(
-    await tapinRequest("GET", `${bookablePath(offer.communityHandle)}?${query}`),
+    await tapinRequest("GET", `${await communityPath(offer.communityHandle)}/bookable-events?${query}`),
   );
   if (events.some(window => window.slots.some(slot =>
     slot.status !== "cancelled" && Date.parse(slot.end) > Date.parse(offer.startsAt) &&
@@ -309,7 +312,7 @@ export async function checkBookableTime(offer: Offer) {
 }
 
 export async function ensureBookableWindow(offer: Offer, availabilityId?: string) {
-  const path = bookablePath(offer.communityHandle);
+  const path = `${await communityPath(offer.communityHandle)}/bookable-events`;
   // One window per community/start, even across checkout retries or competing discounts.
   const key = deterministicId("acmefans", `${offer.communityHandle}:${Date.parse(offer.startsAt)}`, 32);
   const data = availabilityId
@@ -319,23 +322,23 @@ export async function ensureBookableWindow(offer: Offer, availabilityId?: string
         priceCents: offer.priceCents, openStageMode: true, availability: availabilityRule(offer),
       }, { "Idempotency-Key": key });
   const window = bookableWindow.parse(data);
-  if (availabilityId && window.id !== availabilityId) throw new TapInError(409, "Bookable window changed.");
-  return { id: window.id, slot: availableSlot(offer, window) };
+  if (availabilityId && window.availabilityId !== availabilityId) throw new TapInError(409, "Bookable window changed.");
+  return { id: window.availabilityId, slot: availableSlot(offer, window) };
 }
 
 export async function bookAvailableSlot(offer: Offer, window: Awaited<ReturnType<typeof ensureBookableWindow>>) {
-  const prepare = (id: string) => tapinRequest("POST",
-    `/v1/communities/${encodeURIComponent(offer.communityHandle)}/bookable-slots/${encodeURIComponent(id)}/book`);
+  const community = await communityPath(offer.communityHandle);
+  const prepare = (id: string) => tapinRequest("POST", `${community}/bookable-slots/${encodeURIComponent(id)}/book`);
   const { slot } = window;
   let result: unknown;
   try {
-    result = await prepare(slot.id);
+    result = await prepare(slot.slotId);
   } catch (error) {
     if (!(error instanceof TapInError && error.status === 409)) throw error;
     // An edit can replace a free slot's opaque ID. Never move the fan to another time or price.
     const { slot: next } = await ensureBookableWindow(offer, window.id);
-    if (next.id === slot.id) throw error;
-    result = await prepare(next.id);
+    if (next.slotId === slot.slotId) throw error;
+    result = await prepare(next.slotId);
   }
   return z.object({ scheduledEventId: identifier, ticketDefinitionId: identifier }).parse(result);
 }
@@ -343,7 +346,7 @@ export async function bookAvailableSlot(offer: Offer, window: Awaited<ReturnType
 /**
  * Mint a single-use SSO sign-in link for an AcmeFans user.
  *
- * - Pass `scheduledEventId` (+ optional `ticketId` / `couponCode`) to land the
+ * - Pass `scheduledEventId` (+ optional `ticketDefinitionId` / `couponCode`) to land the
  *   fan silently signed in on TapIn's ticket checkout.
  * - Omit `scheduledEventId` to land the fan directly in the TapIn live room
  *   (or the host on the go-live screen when `role: "host"`).
@@ -359,7 +362,7 @@ export async function createSignInLink(params: {
   };
   role: "viewer" | "host";
   scheduledEventId?: string | null;
-  ticketId?: string | null;
+  ticketDefinitionId?: string | null;
   couponCode?: string | null;
 }): Promise<TapInSignInLink> {
   const parts = params.user.name.trim().split(/\s+/).filter(Boolean);
@@ -381,12 +384,12 @@ export async function createSignInLink(params: {
     role: params.role,
   };
   if (params.scheduledEventId) payload.scheduledEventId = params.scheduledEventId;
-  if (params.ticketId) payload.ticketId = params.ticketId;
+  if (params.ticketDefinitionId) payload.ticketDefinitionId = params.ticketDefinitionId;
   if (params.couponCode) payload.couponCode = params.couponCode;
 
   const link = await tapinRequest<TapInSignInLink>(
     "POST",
-    `/v1/communities/${encodeURIComponent(params.communityHandle)}/sign-in-links`,
+    `${await communityPath(params.communityHandle)}/sign-in-links`,
     payload,
   );
 
@@ -396,17 +399,18 @@ export async function createSignInLink(params: {
   };
 }
 
+/** `eventId` is AcmeFans' name for the TapIn scheduled event ID. */
 interface EventRef {
   communityHandle: string;
   eventId: string;
 }
 
-function eventPath({ communityHandle, eventId }: EventRef) {
-  return `/v1/communities/${encodeURIComponent(communityHandle)}/scheduled-events/${encodeURIComponent(eventId)}`;
+async function eventPath({ communityHandle, eventId }: EventRef) {
+  return `${await communityPath(communityHandle)}/scheduled-events/${encodeURIComponent(eventId)}`;
 }
 
 export async function eventIsLive(ref: EventRef) {
-  const event = await tapinRequest<{ scheduledEventId: string; status: string }>("GET", eventPath(ref));
+  const event = await tapinRequest<{ scheduledEventId: string; status: string }>("GET", await eventPath(ref));
   return event.scheduledEventId === ref.eventId && event.status === "STARTED";
 }
 
@@ -418,18 +422,20 @@ export function talentExternalId(celebrityId: string) {
 }
 
 export async function startBroadcast(ref: EventRef, celebrity: { id: string; name: string }) {
-  const data = await tapinRequest("POST", eventPath(ref) + "/broadcast/start", {
+  const data = await tapinRequest("POST", (await eventPath(ref)) + "/broadcast/start", {
     host: { id: talentExternalId(celebrity.id), firstName: celebrity.name }, openStageMode: true,
   });
-  return z.object({
+  // TapIn's `eventId` is this livestream, not the scheduled event it belongs to.
+  const { eventId: livestreamId, ...session } = z.object({
     scheduledEventId: z.literal(ref.eventId),
-    roomId: z.string().min(1),
+    eventId: identifier,
     livekitUrl: z.string().url().startsWith("wss://"),
     token: z.string().min(1),
     expiresAt: z.string().refine(value => Date.parse(value) > Date.now()),
   }).parse(data);
+  return { ...session, livestreamId };
 }
 
-export async function endBroadcast(ref: EventRef, roomId: string) {
-  await tapinRequest("POST", eventPath(ref) + "/broadcast/end", { roomId });
+export async function endBroadcast(ref: EventRef, livestreamId: string) {
+  await tapinRequest("POST", (await eventPath(ref)) + "/broadcast/end", { eventId: livestreamId });
 }

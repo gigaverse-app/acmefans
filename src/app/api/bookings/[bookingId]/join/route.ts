@@ -38,7 +38,7 @@ export async function GET(request: NextRequest, context: { params: Promise<{ boo
       communityHandle: ticket.communityHandle,
       user: tapInUserFromSession(session.user),
       role: "viewer",
-      ...(checkout ? { scheduledEventId: ticket.eventId, ticketId: booking.tapinTicketId } : {}),
+      ...(checkout ? { scheduledEventId: ticket.eventId, ticketDefinitionId: booking.tapinTicketId } : {}),
     });
     const current = await getSession(bookingId, session.user.id);
     if (!current || current.ticket.phase !== ticket.phase || current.ticket.roomId !== ticket.roomId ||

@@ -15,7 +15,10 @@ export function readmeSecretExpression(secret) {
   return expression.replace('whsec_REPLACE_ME', secret);
 }
 
-export const loadWorkflow = () => JSON.parse(read('../workflow.json'));
+export const COMMUNITY_ID = '0197f3c2-5b1e-7c44-9a55-3f0d1c2b4a69';
+
+/** The shipped workflow, with the community ID that the README tells people to fill in. */
+export const loadWorkflow = () => JSON.parse(read('../workflow.json').replace('REPLACE_WITH_COMMUNITY_ID', COMMUNITY_ID));
 
 export const findNode = (workflow, name) => {
   const node = workflow.nodes.find((candidate) => candidate.name === name);
@@ -30,16 +33,15 @@ export function recordingEvent(id, overrides = {}) {
     id,
     type: 'recording.landscape_ready',
     organizationId: '01K8MG6JKV3QV9XK8QKSKTNPGM',
-    communityId: 42,
+    community: { id: COMMUNITY_ID, handle: 'Honey_Badger' },
     occurredAt: '2026-12-23T20:00:00Z',
     schemaVersion: 1,
     resourceVersion: 3,
     ...envelope,
     data: {
       eventId: 'evt123',
-      communityHandle: 'Honey_Badger',
-      community: { handle: 'Honey_Badger', name: 'Honey Badger' },
-      resourcePath: '/v1/communities/Honey_Badger/events/evt123',
+      community: { id: COMMUNITY_ID, handle: 'Honey_Badger', name: 'Honey Badger' },
+      resourcePath: `/v1/communities/${COMMUNITY_ID}/events/evt123`,
       title: 'Friday night live',
       description: null,
       startedAt: '2026-12-23T18:00:00Z',

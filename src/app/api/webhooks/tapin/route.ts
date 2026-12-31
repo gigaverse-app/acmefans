@@ -12,8 +12,9 @@ export const maxDuration = 60;
 const identifier = z.string().min(1);
 const fulfillment = z.object({
   type: z.literal("ticket.fulfilled"), schemaVersion: z.literal(1),
+  community: z.object({ handle: identifier }),
   data: z.object({
-    communityHandle: identifier, scheduledEventId: identifier, ticketId: identifier,
+    scheduledEventId: identifier, purchaseId: identifier,
     ticketDefinitionId: identifier.nullable(), purchaserExternalId: identifier.nullable(),
   }),
 });
@@ -33,7 +34,8 @@ export async function POST(request: Request) {
   if (z.object({ type: z.string() }).safeParse(payload).data?.type !== "ticket.fulfilled") return reply();
   const parsed = fulfillment.safeParse(payload);
   if (!parsed.success) return reply(400);
-  const { communityHandle, scheduledEventId, ticketId, ticketDefinitionId, purchaserExternalId } = parsed.data.data;
+  const communityHandle = parsed.data.community.handle;
+  const { scheduledEventId, purchaseId, ticketDefinitionId, purchaserExternalId } = parsed.data.data;
   if (!ticketDefinitionId) return reply();
 
   try {
@@ -54,14 +56,14 @@ export async function POST(request: Request) {
     if (!row) return reply();
     const { ticket, booking } = row;
     if (purchaserExternalId !== null && purchaserExternalId !== fanExternalId(booking.userId)) return reply();
-    if (ticket.purchaseId && ticket.purchaseId !== ticketId) return reply();
+    if (ticket.purchaseId && ticket.purchaseId !== purchaseId) return reply();
     if (ticket.phase === "pending") {
       const instant = isInstant(booking.slotId);
       await db.transaction(async tx => {
         // Only the first verified fulfillment starts the timer. Retries reuse its deadline.
         const now = Date.now();
         const [won] = await tx.update(ticketSessions).set({
-          purchaseId: ticketId, phase: instant ? "queued" : "scheduled",
+          purchaseId, phase: instant ? "queued" : "scheduled",
           deadline: instant ? now + instantDurationMs : ticket.deadline,
         }).where(and(eq(ticketSessions.bookingId, booking.id), isNull(ticketSessions.purchaseId),
           eq(ticketSessions.phase, "pending"), gt(ticketSessions.deadline, now))).returning();
