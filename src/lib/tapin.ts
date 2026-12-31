@@ -10,6 +10,7 @@ import { z } from "zod";
 import { normalizeEmail } from "@/lib/auth-verified-email";
 import { DEFAULT_COMMUNITY_SETUP_RETRY_SECONDS } from "@/lib/community-setup";
 import { deterministicId } from "@/lib/idempotency";
+import { liveChat, liveState, liveWidgets, type LiveCommand, type LiveShow } from "@/lib/live-controller";
 
 export interface TapInSignInLink {
   url: string;
@@ -432,4 +433,36 @@ export async function startBroadcast(ref: EventRef, celebrity: { id: string; nam
 
 export async function endBroadcast(ref: EventRef, roomId: string) {
   await tapinRequest("POST", eventPath(ref) + "/broadcast/end", { roomId });
+}
+
+function controllerPath(communityHandle: string) {
+  return `/v1/communities/${encodeURIComponent(communityHandle)}/controller`;
+}
+
+async function controllerCall(
+  communityHandle: string,
+  roomId: string,
+  operation: string,
+  args: Record<string, unknown>,
+) {
+  const { result } = await tapinRequest<{ result?: unknown }>("POST", controllerPath(communityHandle), {
+    roomId, operation, arguments: args,
+  });
+  return result;
+}
+
+/** Read the show the API key's owner is hosting. Pass roomId to fail if a new show replaced it. */
+export async function readLiveShow(communityHandle: string, roomId?: string): Promise<LiveShow> {
+  const query = roomId ? `?roomId=${encodeURIComponent(roomId)}` : "";
+  const state = liveState.parse(await tapinRequest("GET", controllerPath(communityHandle) + query));
+  const [chat, stage] = await Promise.all([
+    controllerCall(communityHandle, state.roomId, "get_chat", { limit: 30 }),
+    controllerCall(communityHandle, state.roomId, "list_widgets", { limit: 30 }),
+  ]);
+  return { ...state, messages: liveChat.parse(chat).messages, widgets: liveWidgets.parse(stage).widgets };
+}
+
+/** Never retry this automatically: a command may have run before a timeout. */
+export async function sendLiveCommand(communityHandle: string, roomId: string, command: LiveCommand) {
+  await controllerCall(communityHandle, roomId, command.operation, command.arguments);
 }

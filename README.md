@@ -50,6 +50,16 @@ A trusted partner can request a username for a new full account. Existing identi
 
 Use `acmefans_fan_<user ID>` for verified fans at checkout, room entry and webhook matching. In the dev demo, bare user IDs were linked to guests before trusted sign-in was enabled. Changing the ID starts a separate TapIn sign-in and preserves AcmeFans booking history. It does not transfer old tickets. Keep this ID stable across visits. Before changing an existing integration, check for full accounts and outstanding tickets linked to its current IDs.
 
+## Experimental: control a live show from a second device
+
+Set `ACME_LIVE_CONTROLLER=true` to open `/studio/controller`. A studio user can see people, chat and stage cards, invite someone to the stage, publish a poll and end the show. The host keeps broadcasting. The page never joins the room.
+
+It uses `GET` and `POST /v1/communities/{handle}/controller`, which is not in the released Developer API yet and may change. The API key stays on the AcmeFans server.
+
+- **Only the host's own key works.** TapIn accepts these commands from the user who started the show, while they are connected as host. Sessions AcmeFans starts for a celebrity belong to that celebrity, so the partner key cannot control them.
+- **One show at a time.** The page keeps the room ID it connected to and stops if another show replaces it. It never resends a command after a failure.
+- **Updates every 10 seconds.** Each refresh makes three API requests, and pauses while the tab is hidden.
+
 ## Server configuration
 
 Use separate Turso databases and webhook endpoints for each environment. Keep credentials out of browser code, checkout URLs, command arguments and logs.
