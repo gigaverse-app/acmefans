@@ -100,7 +100,7 @@ test('only a finished recording from the chosen community is work', async () => 
     'landscape not https': [assets({ landscape: { ...landscape, url: 'http://cdn.example.com/show.mp4' } }), 200, 'ignored'],
     'webhook.test': [{ type: 'webhook.test', data: undefined }, 200, 'ignored'],
     'another event type': [{ type: 'event.ended' }, 200, 'ignored'],
-    'another community': [{ data: { communityHandle: 'alpha' } }, 200, 'ignored'],
+    'another community': [{ community: { id: '0197f3c2-0000-7000-8000-000000000000', handle: 'Honey_Badger' } }, 200, 'ignored'],
     'unknown schema version': [{ schemaVersion: 2 }, 422, 'refused'],
     'no envelope id': [{ id: undefined }, 422, 'refused'],
   };

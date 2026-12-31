@@ -23,6 +23,7 @@ import {
   TapInError,
 } from "../src/lib/tapin";
 
+const COMMUNITY_ID = "0197f3c2-5b1e-7c44-9a55-3f0d1c2b4a69";
 const originalKey = process.env.TAPIN_API_KEY;
 const originalUrl = process.env.TAPIN_API_URL;
 const originalOrigin = process.env.TAPIN_WEB_ORIGIN;
@@ -82,14 +83,18 @@ describe("TapIn Developer API client", () => {
         res.end(JSON.stringify(data));
       };
 
+      if (url.pathname === "/v1/communities" && req.method === "GET") {
+        assert.equal(url.search, "?handle=acmefans_client_test");
+        return send(200, { items: [{ id: COMMUNITY_ID, handle: "acmefans_client_test" }], nextCursor: null });
+      }
       if (url.pathname === "/v1/communities") {
-        return send(201, { handle: "acmefans_elena_vance", name: "Elena Vance" });
+        return send(201, { id: COMMUNITY_ID, handle: "acmefans_client_test", name: "Elena Vance" });
       }
       if (url.pathname.endsWith("/bookable-events") || url.pathname.endsWith("/bookable-events/123")) {
         return send(200, {
-          id: "123", input: { communityHandle: "acmefans_elena_vance", openStageMode: true },
+          availabilityId: "123", input: { openStageMode: true },
           withdrawnAt: null, slots: [{
-            id: req.method === "POST" ? "rev:1" : "edited:7", eventId: "123",
+            slotId: req.method === "POST" ? "rev:1" : "edited:7", availabilityId: "123",
             start: "2030-01-01T23:50:00Z", end: "2030-01-02T00:05:00Z", status: "available",
             capacity: 1, priceCents: 0, bookedCount: 0,
           }],
@@ -99,7 +104,7 @@ describe("TapIn Developer API client", () => {
       if (url.pathname.endsWith("/bookable-slots/edited%3A7/book")) {
         return send(200, { scheduledEventId: "evt_elena_1", ticketDefinitionId: "tkt_free" });
       }
-      if (url.pathname === "/v1/communities/acmefans_elena_vance/sign-in-links") {
+      if (url.pathname === `/v1/communities/${COMMUNITY_ID}/sign-in-links`) {
         return send(201, {
           url: "https://tapin.io/auth/handoff?partnerCode=secret-one-time-code",
           expiresAt: "2026-12-20T01:00:00Z",
@@ -117,11 +122,11 @@ describe("TapIn Developer API client", () => {
       process.env.TAPIN_WEB_ORIGIN = "https://preview.tapin.test";
 
       const community = await ensureCommunity({
-        handle: "acmefans_elena_vance",
+        handle: "acmefans_client_test",
         name: "Elena Vance",
         description: "Indie pop singer",
       });
-      assert.equal(community.handle, "acmefans_elena_vance");
+      assert.equal(community.handle, "acmefans_client_test");
       assert.equal(community.setupStatus, "ready");
 
       const offer = {
@@ -141,7 +146,7 @@ describe("TapIn Developer API client", () => {
         user: { id: "google-user-42", name: "Alex Rivera" },
         role: "viewer",
         scheduledEventId: event.scheduledEventId,
-        ticketId: event.ticketDefinitionId,
+        ticketDefinitionId: event.ticketDefinitionId,
       });
       assert.equal(
         checkoutLink.url,
@@ -149,25 +154,26 @@ describe("TapIn Developer API client", () => {
       );
 
       assert.equal(requests[0].authorization, "Api-Key test-pat-key");
-      assert.ok(requests[1].idempotencyKey);
-      assert.deepEqual(requests[1].body, {
+      assert.ok(requests[2].idempotencyKey);
+      assert.deepEqual(requests[2].body, {
         title: offer.title, description: offer.description, currency: "USD", capacity: 1,
         priceCents: 0, openStageMode: true,
         availability: { startDate: "2030-01-01", timezone: "Etc/GMT+6", cadence: "once",
           startTime: "17:50", endTime: "18:05", durationMinutes: 15 },
       });
-      assert.deepEqual(requests.slice(1, 5).map(r => [r.method, r.path]), [
-        ["POST", "/v1/communities/acmefans_elena_vance/bookable-events"],
-        ["POST", "/v1/communities/acmefans_elena_vance/bookable-slots/rev%3A1/book"],
-        ["GET", "/v1/communities/acmefans_elena_vance/bookable-events/123"],
-        ["POST", "/v1/communities/acmefans_elena_vance/bookable-slots/edited%3A7/book"],
+      assert.deepEqual(requests.slice(1, 6).map(r => [r.method, r.path]), [
+        ["GET", "/v1/communities"], // Once: later calls reuse the permanent ID.
+        ["POST", `/v1/communities/${COMMUNITY_ID}/bookable-events`],
+        ["POST", `/v1/communities/${COMMUNITY_ID}/bookable-slots/rev%3A1/book`],
+        ["GET", `/v1/communities/${COMMUNITY_ID}/bookable-events/123`],
+        ["POST", `/v1/communities/${COMMUNITY_ID}/bookable-slots/edited%3A7/book`],
       ]);
-      assert.equal(requests[2].body, null);
-      assert.deepEqual(requests[5].body, {
+      assert.equal(requests[3].body, null);
+      assert.deepEqual(requests[6].body, {
         user: { id: "google-user-42", firstName: "Alex", lastName: "Rivera" },
         role: "viewer",
         scheduledEventId: "evt_elena_1",
-        ticketId: "tkt_free",
+        ticketDefinitionId: "tkt_free",
       });
     } finally {
       await new Promise<void>((resolve) => server.close(() => resolve()));
@@ -177,6 +183,11 @@ describe("TapIn Developer API client", () => {
   test("createSignInLink sends email only when verified, for both fans and studio hosts", async () => {
     const payloads: unknown[] = [];
     const server = http.createServer(async (req, res) => {
+      if (req.method === "GET") {
+        res.writeHead(200, { "Content-Type": "application/json" });
+        res.end(JSON.stringify({ items: [{ id: COMMUNITY_ID, handle: "acmefans_client_test" }] }));
+        return;
+      }
       payloads.push(await readJsonBody(req));
       res.writeHead(201, { "Content-Type": "application/json" });
       res.end(
@@ -196,7 +207,7 @@ describe("TapIn Developer API client", () => {
       delete process.env.TAPIN_WEB_ORIGIN;
 
       await createSignInLink({
-        communityHandle: "acmefans_elena_vance",
+        communityHandle: "acmefans_client_test",
         user: {
           id: "fan-1",
           name: "Ava Fan",
@@ -208,7 +219,7 @@ describe("TapIn Developer API client", () => {
       });
 
       await createSignInLink({
-        communityHandle: "acmefans_elena_vance",
+        communityHandle: "acmefans_client_test",
         user: {
           id: "host-1",
           name: "Elena Vance",
@@ -219,7 +230,7 @@ describe("TapIn Developer API client", () => {
       });
 
       await createSignInLink({
-        communityHandle: "acmefans_elena_vance",
+        communityHandle: "acmefans_client_test",
         user: {
           id: "fan-unverified",
           name: "Demo Fan",
@@ -230,7 +241,7 @@ describe("TapIn Developer API client", () => {
       });
 
       await createSignInLink({
-        communityHandle: "acmefans_elena_vance",
+        communityHandle: "acmefans_client_test",
         user: {
           id: "fan-missing-flag",
           name: "Unchecked Fan",
@@ -240,7 +251,7 @@ describe("TapIn Developer API client", () => {
       });
 
       await createSignInLink({
-        communityHandle: "acmefans_elena_vance",
+        communityHandle: "acmefans_client_test",
         user: {
           id: "fan-blank",
           name: "Blank Email",
@@ -280,12 +291,12 @@ describe("TapIn Developer API client", () => {
       {
         status: 202,
         headers: { "Retry-After": "30" },
-        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "pending" },
+        body: { handle: "acmefans_client_test", name: "Elena Vance", setupStatus: "pending" },
       },
       {
         status: 202,
         headers: { "Retry-After": "45" },
-        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "pending" },
+        body: { handle: "acmefans_client_test", name: "Elena Vance", setupStatus: "pending" },
       },
       {
         status: 503,
@@ -293,7 +304,7 @@ describe("TapIn Developer API client", () => {
       },
       {
         status: 201,
-        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "ready" },
+        body: { handle: "acmefans_client_test", name: "Elena Vance", setupStatus: "ready" },
       },
       {
         status: 409,
@@ -301,11 +312,7 @@ describe("TapIn Developer API client", () => {
       },
       {
         status: 200,
-        body: { items: [{ handle: "someone_else", name: "Other", setupStatus: "ready" }], nextCursor: "next page" },
-      },
-      {
-        status: 200,
-        body: { items: [{ handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "ready" }] },
+        body: { items: [{ handle: "acmefans_client_test", name: "Elena Vance", setupStatus: "ready" }] },
       },
       {
         status: 409,
@@ -313,15 +320,15 @@ describe("TapIn Developer API client", () => {
       },
       {
         status: 200,
-        body: { items: [{ handle: "someone_else", name: "Other", setupStatus: "ready" }] },
+        body: { items: [] },
       },
       {
         status: 201,
-        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "failed" },
+        body: { handle: "acmefans_client_test", name: "Elena Vance", setupStatus: "failed" },
       },
       {
         status: 202,
-        body: { handle: "acmefans_elena_vance", name: "Elena Vance", setupStatus: "failed" },
+        body: { handle: "acmefans_client_test", name: "Elena Vance", setupStatus: "failed" },
       },
     ];
 
@@ -343,14 +350,14 @@ describe("TapIn Developer API client", () => {
       process.env.TAPIN_API_URL = `http://127.0.0.1:${port}`;
 
       const params = {
-        handle: "acmefans_elena_vance",
+        handle: "acmefans_client_test",
         name: "Elena Vance",
         description: "Indie pop singer",
       };
 
       const pending30 = await ensureCommunity(params);
       assert.deepEqual(pending30, {
-        handle: "acmefans_elena_vance",
+        handle: "acmefans_client_test",
         name: "Elena Vance",
         setupStatus: "pending",
         retryAfterSeconds: 30,
@@ -358,7 +365,7 @@ describe("TapIn Developer API client", () => {
 
       const pending45 = await ensureCommunity(params);
       assert.deepEqual(pending45, {
-        handle: "acmefans_elena_vance",
+        handle: "acmefans_client_test",
         name: "Elena Vance",
         setupStatus: "pending",
         retryAfterSeconds: 45,
@@ -366,7 +373,7 @@ describe("TapIn Developer API client", () => {
 
       const pending503 = await ensureCommunity(params);
       assert.deepEqual(pending503, {
-        handle: "acmefans_elena_vance",
+        handle: "acmefans_client_test",
         name: "Elena Vance",
         setupStatus: "pending",
         retryAfterSeconds: 30,
@@ -374,14 +381,14 @@ describe("TapIn Developer API client", () => {
 
       const ready201 = await ensureCommunity(params);
       assert.deepEqual(ready201, {
-        handle: "acmefans_elena_vance",
+        handle: "acmefans_client_test",
         name: "Elena Vance",
         setupStatus: "ready",
       });
 
       const ready409 = await ensureCommunity(params);
       assert.deepEqual(ready409, {
-        handle: "acmefans_elena_vance",
+        handle: "acmefans_client_test",
         name: "Elena Vance",
         setupStatus: "ready",
       });

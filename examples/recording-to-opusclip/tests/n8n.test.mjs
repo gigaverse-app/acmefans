@@ -246,7 +246,7 @@ test('requests that are not work save nothing and send nothing', { skip }, async
   const withoutTranscript = { ...event, data: { ...event.data, assets: { landscape } } };
   assert.deepEqual((await deliver(withoutTranscript)).body, { outcome: 'ignored', reason: 'transcript not ready' });
   assert.equal((await deliver({ ...event, type: 'webhook.test', data: {} })).body.outcome, 'ignored');
-  assert.equal((await deliver({ ...event, data: { ...event.data, communityHandle: 'alpha' } })).body.outcome, 'ignored');
+  assert.equal((await deliver({ ...event, community: { ...event.community, id: '0197f3c2-0000-7000-8000-000000000000' } })).body.outcome, 'ignored');
   for (const testMode of ['sample', 'replay']) {
     assert.equal((await deliver({ ...event, data: { ...event.data, testMode } })).body.outcome, 'ignored');
   }

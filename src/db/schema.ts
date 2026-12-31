@@ -176,6 +176,7 @@ export const ticketSessions = sqliteTable("ticket_sessions", {
   leaseUntil: integer("lease_until").notNull().default(0),
   callbackHash: text("callback_hash"),
   sandbox: text("sandbox"),
+  // The TapIn `eventId` of the livestream that `broadcast/start` returned.
   roomId: text("room_id"),
 });
 

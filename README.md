@@ -28,14 +28,14 @@ The marketplace renews local offers without publishing TapIn events when someone
 Instant offers use whole minutes and skip reserved calendar times, even when a fan
 abandons checkout or disconnects before the scheduled start.
 
-1. Studio publishes free windows with `POST /v1/communities/{handle}/bookable-events`.
+1. Studio publishes free windows with `POST /v1/communities/{communityId}/bookable-events`.
    For paid listings it checks the calendar with `GET` and waits for checkout to choose the price.
    Each window offers one seat, uses `openStageMode: true` and has a stable idempotency key
    for its community and start time. Sessions crossing midnight UTC use a fixed-offset time zone.
 2. Checkout creates the window if needed or reads the saved window at
-   `GET /v1/communities/{handle}/bookable-events/{availabilityId}`. It matches the exact
+   `GET /v1/communities/{communityId}/bookable-events/{availabilityId}`. It matches the exact
    start, end, capacity and price. The server sends an empty
-   `POST /v1/communities/{handle}/bookable-slots/{slotId}/book` using the returned opaque ID.
+   `POST /v1/communities/{communityId}/bookable-slots/{slotId}/book` using the returned opaque ID.
    A conflicting edit triggers one fresh read and a retry only if the slot ID changed.
 3. Preparation returns a scheduled event and ticket definition. It grants no seat.
    AcmeFans saves those IDs with the fan's reservation before returning a one-use viewer
@@ -81,9 +81,9 @@ For the development check, point `TAPIN_API_URL` and `TAPIN_WEB_ORIGIN` at the s
 
 ### Fulfillment, admission and recovery
 
-Svix verifies the raw body and timestamp. Match the community, unique reserved event and ticket definition. Deduplicate on the purchase ID (`data.ticketId`). A non-null `purchaserExternalId` must match the fan. An explicit null can occur for an existing personal TapIn account. For a verified fan’s one-seat reservation it records `ticket_issued` and can start the host without claiming the fan owns the ticket. A missing field, a different buyer or an absent ticket definition cannot trigger fulfillment. TapIn enforces the actual ticket at entry.
+Svix verifies the raw body and timestamp. Match the community, unique reserved event and ticket definition. Deduplicate on the purchase ID (`data.purchaseId`). A non-null `purchaserExternalId` must match the fan. An explicit null can occur for an existing personal TapIn account. For a verified fan’s one-seat reservation it records `ticket_issued` and can start the host without claiming the fan owns the ticket. A missing field, a different buyer or an absent ticket definition cannot trigger fulfillment. TapIn enforces the actual ticket at entry.
 
-The server calls `POST /v1/communities/{handle}/scheduled-events/{eventId}/broadcast/start` with a dedicated celebrity identity. A detached worker receives a short-lived LiveKit token and a per-attempt callback bearer via command environment. It reports `ready`, `ended` or `failed` to `POST /api/broadcast/{bookingId}/callback` with the matching event ID and room SID. The server stores only the callback token hash. Room entry rechecks the exact scheduled event is `STARTED`. Viewer SSO is community scoped, so TapIn must enforce the buyer’s current ticket at room admission.
+The server calls `POST /v1/communities/{communityId}/scheduled-events/{eventId}/broadcast/start` with a dedicated celebrity identity. A detached worker receives a short-lived LiveKit token and a per-attempt callback bearer via command environment. It reports `ready`, `ended` or `failed` to `POST /api/broadcast/{bookingId}/callback` with the matching event ID and TapIn livestream ID. The server stores only the callback token hash. Room entry rechecks the exact scheduled event is `STARTED`. Viewer SSO is community scoped, so TapIn must enforce the buyer’s current ticket at room admission.
 
 Unclaimed reservations expire at the slot end. Instant playback has a separate duration starting at fulfillment. A 90-second launch lease fences duplicate deliveries. Owner polling and the recovery sweep retry interrupted launches, stopping the previous worker first. The sweep handles up to ten due sessions per call. Failed cleanup stays pending until the exact room can be closed through `/broadcast/end`. A sandbox has a hard timeout of the remaining session duration plus two minutes.
 
@@ -136,10 +136,10 @@ TAPIN_API_URL=https://api.tapin.io
    - **Create communities** (`POST /v1/communities`).
    - **Bookable events and slots** for the target communities, including permission to publish
      one-seat windows, prepare checkout and issue zero-price tickets. Enable Bookable in the target environment.
-   - **Sign in partner users** (`POST /v1/communities/{handle}/sign-in-links`).
+   - **Sign in partner users** (`POST /v1/communities/{communityId}/sign-in-links`).
    - **Trusted partner** setting (required for TapIn to accept verified emails). Without the **trusted partner** setting enabled on your API key, TapIn ignores the `email` field and creates an anonymous guest account instead.
 2. **Only send verified emails:**
-   - Verify the user's email address on your side before sending `user.email` to `POST /v1/communities/{handle}/sign-in-links`.
+   - Verify the user's email address on your side before sending `user.email` to `POST /v1/communities/{communityId}/sign-in-links`.
    - AcmeFans checks Google OIDC's `email_verified === true` claim, stores the verification timestamp in the database and session, and sends `user.email` for both fans and studio hosts **only** when Google verified it. Unverified accounts cannot sign in.
    - When your key has **trusted partner** enabled and the address is unused on TapIn, TapIn creates a full account with a verified email (no guest limits, and the user can sign in to TapIn directly later). If the address already belongs to a pre-existing TapIn account that your partner key did not create, TapIn still requires the account owner to confirm via an emailed code.
 3. **Handle slow community setup gracefully (`202 Accepted`):**

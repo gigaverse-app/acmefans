@@ -11,7 +11,7 @@ TapIn ── signed recording.landscape_ready ──▶ n8n: verify, save, answe
 The webhook keeps the room name, recording title, description and time separate. This example combines the editorial
 title, recording start in UTC and community name into [`uploadedVideoAttr.title`](https://help.opus.pro/api-reference/endpoints/create-project#uploaded-video-attributes).
 It uses `data.title`, falling back to `data.roomTitle`. The clock comes from
-`data.startedAt`. A missing community display name falls back to the handle. An untitled recording uses the
+`data.startedAt`. A missing community display name falls back to its handle. An untitled recording uses the
 community and time once. Existing projects keep their names.
 
 
@@ -39,8 +39,14 @@ Need the transcript in a later step? [Read plain text or recover it from caption
 `opusclip_submissions` table. **Upgrading an existing workflow?** Add a String column named `projectTitle` to the
 existing table first. Keep the rows so n8n can still detect duplicate deliveries. A manual retry uses the saved title.
 
-**2. Add your OpusClip key.** Open **Create OpusClip project** and create a **Bearer Auth** credential with it. For a
-community other than Honey_Badger, also change `COMMUNITY_HANDLE` in **Verify and route**.
+**2. Add your OpusClip key.** Open **Create OpusClip project** and create a **Bearer Auth** credential with it.
+
+**Set your community.** Look up its permanent ID by its current handle, and put the `id` in `COMMUNITY_ID` in
+**Verify and route**:
+
+```bash
+curl -sS "https://api.tapin.io/v1/communities?handle=Honey_Badger" -H "Authorization: Api-Key $TAPIN_API_KEY"
+```
 
 **3. Register the webhook with TapIn.** Use the *production* URL shown in **Recording webhook**. The workflow is not live
 yet. TapIn retries anything it sends before step 5.
@@ -53,7 +59,7 @@ curl -sS -X POST https://api.tapin.io/v1/webhooks \
   -d '{
     "url": "https://n8n.example.com/webhook/tapin-recording-ready",
     "communityScope": "selected",
-    "communityHandles": ["Honey_Badger"],
+    "communityIds": ["REPLACE_WITH_COMMUNITY_ID"],
     "eventTypes": ["recording.landscape_ready"]
   }'
 ```
@@ -133,7 +139,7 @@ OpusClip documents no way to repeat a request safely, so n8n never repeats one b
 - One notification makes at most one request until you clear its `status`. A second notification with a *new* `id`
   for the same recording makes a second project.
 - `submitted` means OpusClip queued the project. This workflow does not wait for the clips.
-- If you rename the community, change `COMMUNITY_HANDLE` too. Until then n8n ignores its recordings.
+- Until `COMMUNITY_ID` is set, n8n ignores every recording. It never changes, so a renamed community keeps working.
 
 ## Test it
 

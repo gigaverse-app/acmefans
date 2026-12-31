@@ -95,7 +95,7 @@ export async function POST(request: NextRequest) {
       user: tapInUserFromSession(session.user),
       role: "viewer",
       scheduledEventId,
-      ticketId,
+      ticketDefinitionId: ticketId,
       couponCode: finalPriceCents > 0 ? appliedCoupon?.tapinCouponCode ?? celebrity.tapinCouponCode : null,
     });
     return NextResponse.json(

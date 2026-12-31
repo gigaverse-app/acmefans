@@ -48,7 +48,7 @@ The OpusClip workflow in this folder sends the video link and does not need this
 ## If you need timing or have no caption link
 
 - For timed words, use `jsonUrl` when the event has one. Otherwise the VTT and SRT files have a time for each caption.
-- Without a webhook event, call `GET /v1/communities/{handle}/events/{eventId}/transcript` with your API key.
+- Without a webhook event, call `GET /v1/communities/{communityId}/events/{eventId}/transcript` with your API key.
   `webVttToText` reads its answer too. It comes from the live transcript, so the words can differ, and its times
   count from the start of the event instead of the start of the video.
 

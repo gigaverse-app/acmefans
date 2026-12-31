@@ -32,7 +32,7 @@ async function stopSandbox(name: string) {
 }
 
 async function closeRoom(ticket: TicketSession) {
-  // A failed end stays retryable. The exact SID prevents closing a replacement room.
+  // A failed end stays retryable. The exact livestream ID prevents closing a later show.
   if (ticket.roomId) await endBroadcast(ticket, ticket.roomId);
   await db.update(jobs).set({ phase: "ended" })
     .where(and(eq(jobs.bookingId, ticket.bookingId), eq(jobs.phase, "ending")));
@@ -73,7 +73,7 @@ export async function reconcile(bookingId: string) {
   // Stop the recorded sandbox before retrying, never assume its worker exited.
   if (claim.sandbox) await stopSandbox(claim.sandbox);
   const room = await startBroadcast(claim, celebrity);
-  const [saved] = await db.update(jobs).set({ roomId: room.roomId, sandbox: null })
+  const [saved] = await db.update(jobs).set({ roomId: room.livestreamId, sandbox: null })
     .where(owner).returning();
   if (!saved) return;
   const seconds = Math.floor((saved.deadline - Date.now()) / 1000);
@@ -91,7 +91,7 @@ export async function reconcile(bookingId: string) {
     cmd: "/vercel/sandbox/.venv/bin/python", args: ["/vercel/sandbox/broadcast.py"], detached: true,
     env: {
       LIVEKIT_URL: room.livekitUrl, LIVEKIT_TOKEN: room.token,
-      ROOM_ID: room.roomId, SCHEDULED_EVENT_ID: claim.eventId,
+      ROOM_ID: room.livestreamId, SCHEDULED_EVENT_ID: claim.eventId,
       DEADLINE_MS: String(launch.deadline),
       DURATION_SECONDS: String(Math.ceil((launch.deadline - Date.now()) / 1000)),
       MEDIA_URL: process.env.ACME_BROADCAST_MEDIA_URL?.trim() || bundledHost,

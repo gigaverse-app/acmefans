@@ -100,7 +100,6 @@ def watch_fan_departure(room: rtc.Room) -> Callable[[], bool]:
 async def broadcast(
     url: str,
     token: str,
-    sid: str,
     path: Path,
     duration: float,
     on_ready: Callable[[], None],
@@ -122,8 +121,6 @@ async def broadcast(
             room.connect(url, token, rtc.RoomOptions(auto_subscribe=False)), 20
         )
         stack.push_async_callback(room.disconnect)
-        if await asyncio.wait_for(room.sid, 5) != sid:
-            raise ValueError("Unexpected room")
         video = rtc.VideoSource(WIDTH, HEIGHT)
         audio = rtc.AudioSource(RATE, 1, queue_size_ms=200)
         stack.push_async_callback(video.aclose)
@@ -211,7 +208,6 @@ async def main() -> None:
                 await broadcast(
                     os.environ["LIVEKIT_URL"],
                     os.environ["LIVEKIT_TOKEN"],
-                    os.environ["ROOM_ID"],
                     media,
                     duration,
                     lambda: callback("ready"),

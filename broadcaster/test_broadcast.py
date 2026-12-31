@@ -103,22 +103,3 @@ class WorkerTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "HTTPS"):
             asyncio.run(broadcast.main())
         ack.assert_called_once_with("failed")
-
-    @patch("broadcast.rtc.Room")
-    @patch("broadcast.av.open")
-    def test_wrong_room_disconnects_before_publication(self, media, make_room):
-        media.return_value.__enter__.return_value.streams.video[0].average_rate = 30
-        room = make_room.return_value
-        room.connect = AsyncMock()
-        room.disconnect = AsyncMock()
-        room.sid = asyncio.sleep(0, result="another")
-        ready = Mock()
-        with self.assertRaisesRegex(ValueError, "Unexpected room"):
-            asyncio.run(
-                broadcast.broadcast(
-                    "wss://example.invalid", "short", "expected", Path("clip"), 5, ready
-                )
-            )
-        ready.assert_not_called()
-        room.local_participant.publish_track.assert_not_called()
-        room.disconnect.assert_awaited_once()
